@@ -7,9 +7,13 @@ use Illuminate\Database\Eloquent\Model;
 use Livewire\Livewire;
 use Tipi\Translations\Filament\Content\Nodes\Node;
 use Tipi\Translations\Filament\Tests\Fixtures\EditorSettings;
+use Tipi\Translations\Filament\Tests\Fixtures\Models\Cork;
+use Tipi\Translations\Filament\Tests\Fixtures\Models\Estate;
 use Tipi\Translations\Filament\Tests\Fixtures\Models\Grape;
 use Tipi\Translations\Filament\Tests\Fixtures\Models\Region;
 use Tipi\Translations\Filament\Tests\Fixtures\Models\Wine;
+use Tipi\Translations\Filament\Tests\Fixtures\Resources\CorkResource;
+use Tipi\Translations\Filament\Tests\Fixtures\Resources\EstateResource;
 use Tipi\Translations\Filament\Tests\Fixtures\Resources\GrapeResource;
 use Tipi\Translations\Filament\Tests\Fixtures\Resources\RegionResource;
 use Tipi\Translations\Filament\Tests\Fixtures\Resources\WineResource;
@@ -79,6 +83,8 @@ function openEditor(string $presentation, Model $record, ?string $locale = null,
     $resource = match ($record::class) {
         Wine::class => WineResource::class,
         Grape::class => GrapeResource::class,
+        Cork::class => CorkResource::class,
+        Estate::class => EstateResource::class,
         default => RegionResource::class,
     };
 

@@ -39,14 +39,17 @@ class WineResource extends Resource
 - [Concurrent editing](#concurrent-editing): merges, conflicts, guarantees
 - [Validation](#validation)
 - [Authorization](#authorization)
+- [Configuration and performance](#configuration-and-performance)
 - [Storage independence](#storage-independence)
 - [Advanced](#advanced)
+- [Public API](#public-api) · [Development](#development)
 
 ## Requirements
 
 - PHP 8.5+, Laravel 13, Filament 5.10+
-- `laravel-tipi/translations` 0.3+ (with `lockTranslationsForUpdate()`, drafts and sources) and `laravel-tipi/localization` 0.2+
+- `laravel-tipi/translations` 0.4+ and `laravel-tipi/localization` 0.3+
 - `HasTranslationStates` on models whose translation form has fields with several texts (Markdown, rich text, repeaters, builders): it holds drafts and source fingerprints
+- MySQL 8.4, PostgreSQL 15+ or SQLite 3.37+, as Translations and Localization support
 - `ext-dom` (PHP's HTML5 parser) and `league/commonmark` 2.7+, which Laravel already requires
 
 ## Installation
@@ -57,6 +60,19 @@ php artisan filament:assets
 ```
 
 The service provider is discovered automatically. The plugin is optional: register it only to set [panel defaults](#panel-defaults-and-overrides).
+
+The package has no configuration file, publishes no migrations and declares no tables. Translations and Localization own theirs: create them as their READMEs describe, with [DB Schema](https://github.com/laravel-tipi/db-schema). Translation states (and shared storage) are opt-in in Translations 0.4:
+
+```php
+// config/tipi/translations.php
+'states' => ['register_schema' => true],   // HasTranslationStates: drafts, sources, outdated marks, statuses
+'shared' => ['register_schema' => true],   // HasSharedTableTranslations only
+```
+
+```bash
+php artisan schema:generate
+php artisan migrate
+```
 
 ## Minimal setup
 
@@ -458,7 +474,7 @@ The cost grows with the number of candidates: fine for the thousands of records 
 With `HasTranslationStates` on the model, the editor's locale menu offers:
 
 - **Mark as outdated** (a manual flag, e.g. after a change of meaning that isn't in the text) and **Mark as up to date** (clears the flag and confirms every translated text against the current source);
-- **Change status**, when `translations.states.status_enum` is configured.
+- **Change status**, when `tipi.translations.states.status_enum` is configured. Only the enum's cases are accepted.
 
 Publishing a change to a locale clears its manual flag, as Translations does on every save; saving a draft doesn't. The table filter's **Outdated** finds both manually flagged locales and published texts whose source changed.
 
@@ -498,11 +514,12 @@ A refused save writes nothing, not even its other changes, and the transaction r
 - keeps every text the translator typed, and loads what is stored now around them;
 - marks each conflicting segment: the other text, with **Use their text**, or "the source text changed";
 - lists texts whose field's source structure changed, to copy into the new segments;
+- keeps the modal open (or stays on the page), as it does for every failed save;
 - names each conflict in a notification ("Georgian › Description: someone else saved it").
 
 Saving again, after reviewing, saves the translator's texts: nothing is ever overwritten without a conflict having been shown first. The editor's loaded state is checked only for the translator's own conflicts; authorization and the written segments always come from the server.
 
-On SQLite, which has no row locks, writers are serialized by the database lock. On MariaDB with snapshot isolation, a save that started reading before another committed fails with a deadlock error instead of reading stale data.
+On SQLite, which has no row locks, writers are serialized by the database lock (Translations takes it before reading). With concurrent writers, Translations recommends `'transaction_mode' => 'IMMEDIATE'` on SQLite connections. Translations refuses the lock (`TranslationLockException`) when a surrounding SQLite transaction reads a stale snapshot; the editor never opens such a transaction, so this comes from an application that wraps requests in transactions. The editor then writes nothing, keeps every unsaved text, reports the exception and asks the translator to save again. **Mark as up to date** behaves the same, and records its sources and clears the outdated mark in one transaction: both change, or neither.
 
 ## Validation
 
@@ -533,7 +550,14 @@ Without `translate`, translating requires the resource's edit permission (`canEd
 - Editors only see, open and save the locales they may translate. Users who may translate none don't see `TranslateAction`, and the page returns 403.
 - Every request is reauthorized on the server: changing Livewire state, locale codes or action arguments can't load, save, delete or change states of other locales; a forged locale fails the whole save with 403.
 - Records are resolved through the resource's query, as Filament does, so tenancy and query scopes apply to the page and to table actions.
-- Translation state actions require `translate` for their locale.
+- Translation state actions require `translate` for their locale, and **Delete translation** `deleteTranslation`: each action is authorized the Filament way (`authorize()`, so a forged call is refused when it is mounted and when it runs) and again by the editor when it writes.
+- Filter values come from the request too: unknown locales, statuses and values of the wrong type are ignored.
+
+## Configuration and performance
+
+Everything is configured per panel, resource or action: there is no global configuration. Registering the plugin, the resources and the pages reads nothing of Translations or Localization; the editor resolves Localization's registry and contexts when it is first used on a panel page, once per request. Requests outside Filament panels load and query nothing of this package (tested in a real application, with `config:cache` and `route:cache`).
+
+The column and the filter eager-load translations and, with `HasTranslationStates`, translation states: a table costs the same queries for any number of rows, and so does filtering. Opening the editor, switching locales and saving cost the same queries for a few texts as for many. The form is read once per table, not once per row.
 
 ## Storage independence
 
@@ -574,15 +598,40 @@ php artisan vendor:publish --tag=tipi-filament-translations-views
 
 The stylesheet uses Filament's color variables and container queries: the comparison layout switches between side by side and stacked on the editor's own width, so pages, modals and slide-overs behave the same. Tags are shown left to right inside right-to-left text.
 
+## Public API
+
+Supported, and changed only in a new minor version before 1.0 (with an upgrade note):
+
+| Area | API |
+|---|---|
+| Panels | `FilamentTranslationsPlugin` (`make()`, `editor()`) |
+| Editor settings | `TranslationEditor` and its public methods, the enums `EditorLayout`, `EditorPresentation`, `LocaleNavigation` and `TranslationStatus` |
+| Resources | the `Resources\Concerns\Translatable` concern, the `Resources\Pages\TranslateRecord` page and its documented overrides |
+| Actions, tables, forms | `Actions\TranslateAction`, `Tables\Columns\TranslationsColumn`, `Tables\Filters\TranslationStatusFilter` (and its status constants), `Forms\Components\ItemId` |
+| Progress | `Support\TranslationProgress`, `Support\LocaleProgress` (read-only) |
+| Exceptions | `Exceptions\TranslationConflictException` |
+| Views and translations | the `tipi-filament-translations` view and translation namespaces and their publish tags |
+
+Everything marked `@internal` is not: the editor engine (`Editor\*`), the content pipeline (`Content\*`) and `Support\Introspection`.
+
 ## Development
 
 ```bash
-composer check                                       # Pint + unit and feature tests
-composer test:pgsql                                  # also test:mysql, test:mariadb (servers: laravel-tipi/translations compose.yaml)
+composer check                                       # Pint + unit and feature tests on in-memory SQLite
+
+docker compose up -d --wait
+composer check:all                                   # also SQLite 3.37, MySQL 8.4, PostgreSQL 15 and 18, and the browser tests
+composer test:mysql                                  # one engine: test:sqlite337, test:mysql, test:pgsql, test:pgsql18
+docker compose down
+
 npm install && npx playwright install chromium       # once, for browser tests
-composer test:browser                                # browser tests (Playwright)
+composer test:browser                                # browser tests (Playwright; CI runs them in their own job)
 vendor/bin/testbench workbench:build && vendor/bin/testbench serve
 ```
+
+`compose.yaml` starts MySQL 8.4 (port 33081), PostgreSQL 15 (54335) and PostgreSQL 18 (54338), each with a `tipi_filament_translations` database and the `tipi_filament_translations_secondary` database of the `secondary` connection. `test:sqlite337` runs the suite in a Docker image whose PHP is linked against SQLite 3.37.2 (`tests/Support/sqlite337`). For other servers, set `FILAMENT_TRANSLATIONS_TEST_DB` (`sqlite`, `mysql` or `pgsql`) and `FILAMENT_TRANSLATIONS_TEST_DB_HOST`, `_PORT`, `_DATABASE`, `_USERNAME` and `_PASSWORD`; any other engine name is an error, and a test checks that the server reached is the one named, at a supported version.
+
+Every test starts from tables created the way an application creates them: migrations that DB Schema generates (`schema:generate`) from Localization's and Translations' schemas (shared table and translation states enabled) and the fixture schemas (`tests/Fixtures/Schemas`), then `migrate`. The suite covers every combination of Localization's storage drivers, custom Localization and Translations models with their own tables on a second connection, a model without translation states, several panels, and a real application with `config:cache` and `route:cache`. Nothing is skipped (`--fail-on-skipped`).
 
 The workbench serves the test fixtures as an app: sign in at `/admin/login` as `editor@example.com` / `password`.
 

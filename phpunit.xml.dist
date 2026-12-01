@@ -25,6 +25,8 @@
     </source>
 
     <php>
+        <!-- Each test boots a Filament application; the suite outgrows PHP's default 128M. -->
+        <ini name="memory_limit" value="512M"/>
         <env name="APP_ENV" value="testing"/>
     </php>
 </phpunit>

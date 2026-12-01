@@ -6,33 +6,40 @@ namespace Tipi\Translations\Filament;
 
 use Filament\Support\Assets\Css;
 use Filament\Support\Facades\FilamentAsset;
-use Illuminate\Support\ServiceProvider;
-use Tipi\Translations\Filament\Support\ContentContext;
+use Spatie\LaravelPackageTools\Package;
+use Spatie\LaravelPackageTools\PackageServiceProvider;
 
-final class FilamentTranslationsServiceProvider extends ServiceProvider
+/**
+ * The package has no configuration of its own: editor settings belong to
+ * a panel (FilamentTranslationsPlugin), a resource (Translatable) or an
+ * action (TranslateAction), and storage belongs to Translations and
+ * Localization.
+ *
+ * Nothing here resolves a Localization or Translations service, so
+ * requests outside Filament panels never load or query anything of this
+ * package.
+ */
+final class FilamentTranslationsServiceProvider extends PackageServiceProvider
 {
-    public function register(): void
+    public const string NAMESPACE = 'tipi-filament-translations';
+
+    public function configurePackage(Package $package): void
     {
-        $this->app->scoped(ContentContext::class);
+        // The name is also the view and translation namespace and the
+        // prefix of the publish tags (tipi-filament-translations-views,
+        // tipi-filament-translations-translations).
+        $package
+            ->name(self::NAMESPACE)
+            ->hasViews()
+            ->hasTranslations();
     }
 
-    public function boot(): void
+    public function packageBooted(): void
     {
-        $this->loadViewsFrom(__DIR__.'/../resources/views', 'tipi-filament-translations');
-        $this->loadTranslationsFrom(__DIR__.'/../resources/lang', 'tipi-filament-translations');
-
+        // Filament publishes it with filament:assets and loads it on panel
+        // pages only.
         FilamentAsset::register([
-            Css::make('tipi-filament-translations', __DIR__.'/../resources/css/translations.css'),
+            Css::make(self::NAMESPACE, __DIR__.'/../resources/css/translations.css'),
         ], package: 'laravel-tipi/filament-translations');
-
-        if ($this->app->runningInConsole()) {
-            $this->publishes([
-                __DIR__.'/../resources/views' => resource_path('views/vendor/tipi-filament-translations'),
-            ], 'tipi-filament-translations-views');
-
-            $this->publishes([
-                __DIR__.'/../resources/lang' => $this->app->langPath('vendor/tipi-filament-translations'),
-            ], 'tipi-filament-translations-translations');
-        }
     }
 }

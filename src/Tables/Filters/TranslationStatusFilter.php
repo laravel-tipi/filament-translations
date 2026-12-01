@@ -16,7 +16,7 @@ use Tipi\Support\Locale;
 use Tipi\Translations\Contracts\TranslatableModel;
 use Tipi\Translations\Filament\Editor\RecordEditor;
 use Tipi\Translations\Filament\Enums\TranslationStatus;
-use Tipi\Translations\Filament\Resources\Concerns\Translatable;
+use Tipi\Translations\Filament\Support\Introspection;
 use Tipi\Translations\Filament\Support\LocaleProgress;
 use Tipi\Translations\Filament\Support\TranslationProgress;
 use Tipi\Translations\Filament\TranslationEditor;
@@ -75,8 +75,9 @@ class TranslationStatusFilter extends Filter
             ])
             ->query(fn (Builder $query, array $data): Builder => $this->applyStatus($query, $data['locale'] ?? null, $data['status'] ?? null))
             ->indicateUsing(function (array $data): array {
-                $locale = $this->getLocales()->get($data['locale'] ?? '');
-                $status = $this->getStatusOptions()[$data['status'] ?? ''] ?? null;
+                // The values come from the request: only known strings count.
+                $locale = is_string($data['locale'] ?? null) ? $this->getLocales()->get($data['locale']) : null;
+                $status = is_string($data['status'] ?? null) ? ($this->getStatusOptions()[$data['status']] ?? null) : null;
 
                 if ($locale === null || $status === null) {
                     return [];
@@ -230,12 +231,9 @@ class TranslationStatusFilter extends Filter
             throw new LogicException("The translation status filter needs a translatable model, [{$model}] is not.");
         }
 
-        $livewire = $this->getLivewire();
-        $resource = method_exists($livewire, 'getResource') ? $livewire::getResource() : null;
+        $resource = Introspection::translatableResourceOf($this->getLivewire());
 
-        $config = is_string($resource) && in_array(Translatable::class, class_uses_recursive($resource), true)
-            ? $resource::getTranslationEditor()
-            : TranslationEditor::make();
+        $config = $resource !== null ? $resource::getTranslationEditor() : TranslationEditor::make();
 
         return $this->editor = new RecordEditor($config, $record);
     }

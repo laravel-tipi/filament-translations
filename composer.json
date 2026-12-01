@@ -20,13 +20,15 @@
         "php": "^8.5",
         "ext-dom": "*",
         "filament/filament": "^5.10",
-        "laravel-tipi/localization": "^0.2",
+        "laravel-tipi/localization": "^0.3.0",
         "laravel-tipi/support": "^1.0.12",
-        "laravel-tipi/translations": "^0.3",
-        "league/commonmark": "^2.7"
+        "laravel-tipi/translations": "^0.4.0",
+        "league/commonmark": "^2.7",
+        "spatie/laravel-package-tools": "^1.93"
     },
     "require-dev": {
-        "laravel-tipi/filament-localization": "^0.2",
+        "laravel-tipi/db-schema": "^0.2.0",
+        "laravel-tipi/filament-localization": "^0.3.0",
         "laravel/pint": "^1.32",
         "orchestra/testbench": "^11.3",
         "pestphp/pest": "^5.3",
@@ -51,35 +53,47 @@
         }
     },
     "scripts": {
-        "test": "pest --exclude-testsuite=Browser",
+        "test": "pest --exclude-testsuite=Browser --fail-on-skipped --fail-on-empty-test-suite",
+        "test:sqlite337": [
+            "Composer\\Config::disableProcessTimeout",
+            "docker build -q -t tipi-filament-translations-sqlite337 tests/Support/sqlite337",
+            "docker run --rm -v \"$PWD\":/app tipi-filament-translations-sqlite337 php vendor/bin/pest --exclude-testsuite=Browser --fail-on-skipped --fail-on-empty-test-suite"
+        ],
         "test:mysql": [
             "Composer\\Config::disableProcessTimeout",
-            "@putenv TRANSLATIONS_TEST_DB=mysql",
-            "@putenv TRANSLATIONS_TEST_DB_HOST=127.0.0.1",
-            "@putenv TRANSLATIONS_TEST_DB_PORT=33061",
-            "@putenv TRANSLATIONS_TEST_DB_PASSWORD=secret",
-            "pest --exclude-testsuite=Browser"
-        ],
-        "test:mariadb": [
-            "Composer\\Config::disableProcessTimeout",
-            "@putenv TRANSLATIONS_TEST_DB=mariadb",
-            "@putenv TRANSLATIONS_TEST_DB_HOST=127.0.0.1",
-            "@putenv TRANSLATIONS_TEST_DB_PORT=33062",
-            "@putenv TRANSLATIONS_TEST_DB_PASSWORD=secret",
-            "pest --exclude-testsuite=Browser"
+            "@putenv FILAMENT_TRANSLATIONS_TEST_DB=mysql",
+            "@putenv FILAMENT_TRANSLATIONS_TEST_DB_HOST=127.0.0.1",
+            "@putenv FILAMENT_TRANSLATIONS_TEST_DB_PORT=33081",
+            "@putenv FILAMENT_TRANSLATIONS_TEST_DB_PASSWORD=secret",
+            "pest --exclude-testsuite=Browser --fail-on-skipped --fail-on-empty-test-suite"
         ],
         "test:pgsql": [
             "Composer\\Config::disableProcessTimeout",
-            "@putenv TRANSLATIONS_TEST_DB=pgsql",
-            "@putenv TRANSLATIONS_TEST_DB_HOST=127.0.0.1",
-            "@putenv TRANSLATIONS_TEST_DB_PORT=33063",
-            "@putenv TRANSLATIONS_TEST_DB_PASSWORD=secret",
-            "pest --exclude-testsuite=Browser"
+            "@putenv FILAMENT_TRANSLATIONS_TEST_DB=pgsql",
+            "@putenv FILAMENT_TRANSLATIONS_TEST_DB_HOST=127.0.0.1",
+            "@putenv FILAMENT_TRANSLATIONS_TEST_DB_PORT=54335",
+            "@putenv FILAMENT_TRANSLATIONS_TEST_DB_PASSWORD=secret",
+            "pest --exclude-testsuite=Browser --fail-on-skipped --fail-on-empty-test-suite"
+        ],
+        "test:pgsql18": [
+            "Composer\\Config::disableProcessTimeout",
+            "@putenv FILAMENT_TRANSLATIONS_TEST_DB=pgsql",
+            "@putenv FILAMENT_TRANSLATIONS_TEST_DB_HOST=127.0.0.1",
+            "@putenv FILAMENT_TRANSLATIONS_TEST_DB_PORT=54338",
+            "@putenv FILAMENT_TRANSLATIONS_TEST_DB_PASSWORD=secret",
+            "pest --exclude-testsuite=Browser --fail-on-skipped --fail-on-empty-test-suite"
+        ],
+        "test:all": [
+            "@test",
+            "@test:sqlite337",
+            "@test:mysql",
+            "@test:pgsql",
+            "@test:pgsql18"
         ],
         "test:browser": [
             "Composer\\Config::disableProcessTimeout",
             "@php vendor/bin/testbench filament:assets --ansi",
-            "pest --testsuite=Browser"
+            "pest --testsuite=Browser --fail-on-skipped --fail-on-empty-test-suite"
         ],
         "format": "pint",
         "format:test": "pint --test",
@@ -89,7 +103,7 @@
         ],
         "check:all": [
             "@format:test",
-            "@test",
+            "@test:all",
             "@test:browser"
         ]
     },
@@ -104,12 +118,14 @@
         "source": "https://github.com/laravel-tipi/filament-translations"
     },
     "scripts-descriptions": {
-        "test": "Run the unit and feature tests.",
+        "test": "Run the unit and feature tests on in-memory SQLite.",
+        "test:sqlite337": "Run the unit and feature tests on SQLite 3.37 (Docker image of tests/Support/sqlite337).",
+        "test:mysql": "Run the unit and feature tests on MySQL 8.4 (compose.yaml).",
+        "test:pgsql": "Run the unit and feature tests on PostgreSQL 15 (compose.yaml).",
+        "test:pgsql18": "Run the unit and feature tests on PostgreSQL 18 (compose.yaml).",
+        "test:all": "Run the unit and feature tests on every supported engine (docker compose up -d --wait first).",
         "test:browser": "Publish Filament's assets and run the browser tests (needs: npm install && npx playwright install chromium).",
         "check": "Check formatting and run the unit and feature tests.",
-        "check:all": "Check formatting and run every test, browser tests included.",
-        "test:pgsql": "Run the unit and feature tests on PostgreSQL (laravel-tipi/translations compose.yaml services).",
-        "test:mysql": "Run the unit and feature tests on MySQL.",
-        "test:mariadb": "Run the unit and feature tests on MariaDB."
+        "check:all": "Check formatting and run every test on every engine, browser tests included."
     }
 }

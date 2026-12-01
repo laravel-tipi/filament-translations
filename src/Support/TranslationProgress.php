@@ -4,10 +4,8 @@ declare(strict_types=1);
 
 namespace Tipi\Translations\Filament\Support;
 
-use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
 use Tipi\Support\Locale;
-use Tipi\Translations\Concerns\HasTranslationStates;
 use Tipi\Translations\Filament\Content\RecordContent;
 
 /**
@@ -33,7 +31,7 @@ final readonly class TranslationProgress
         $stored = $record->getAllTranslations();
         $attributes = array_flip($content->schema->attributes());
 
-        $states = self::supportsStates($record)
+        $states = Introspection::usesStates($record)
             ? $record->getRelationValue('translationStates')->keyBy('locale_code')
             : collect();
 
@@ -55,11 +53,6 @@ final readonly class TranslationProgress
                 workflowStatus: $state?->status,
             );
         }));
-    }
-
-    public static function supportsStates(Model $record): bool
-    {
-        return in_array(HasTranslationStates::class, class_uses_recursive($record), true);
     }
 
     public function locale(string $code): ?LocaleProgress

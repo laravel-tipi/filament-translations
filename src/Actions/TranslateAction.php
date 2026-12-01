@@ -16,10 +16,12 @@ use Illuminate\Database\Eloquent\ModelNotFoundException;
 use LogicException;
 use Tipi\Support\Locale;
 use Tipi\Translations\Contracts\TranslatableModel;
+use Tipi\Translations\Exceptions\TranslationLockException;
 use Tipi\Translations\Filament\Editor\RecordEditor;
 use Tipi\Translations\Filament\Enums\EditorPresentation;
 use Tipi\Translations\Filament\Exceptions\TranslationConflictException;
 use Tipi\Translations\Filament\Resources\Concerns\Translatable;
+use Tipi\Translations\Filament\Support\Introspection;
 use Tipi\Translations\Filament\TranslationEditor;
 
 /**
@@ -188,15 +190,10 @@ class TranslateAction extends Action
             return $this->translationResource;
         }
 
-        $livewire = $this->getLivewire();
-        $resource = method_exists($livewire, 'getResource') ? $livewire::getResource() : null;
+        $resource = Introspection::translatableResourceOf($this->getLivewire());
         $record = $this->getRecord();
 
-        if (
-            ! is_string($resource)
-            || ! in_array(Translatable::class, class_uses_recursive($resource), true)
-            || ($record instanceof Model && ! is_a($record, $resource::getModel()))
-        ) {
+        if ($resource === null || ($record instanceof Model && ! is_a($record, $resource::getModel()))) {
             return null;
         }
 
@@ -255,6 +252,10 @@ class TranslateAction extends Action
             static::sendDeletedNotification();
 
             $this->halt();
+        } catch (TranslationLockException $exception) {
+            static::sendLockedNotification($exception);
+
+            $this->halt();
         }
 
         Notification::make()
@@ -267,6 +268,8 @@ class TranslateAction extends Action
 
     /**
      * Tell what conflicted: locale and field, and why.
+     *
+     * @internal Shared with TranslateRecord.
      */
     public static function sendConflictNotification(RecordEditor $editor, TranslationConflictException $exception): void
     {
@@ -299,6 +302,29 @@ class TranslateAction extends Action
             ->send();
     }
 
+    /**
+     * Translations refused to lock before reading or writing anything (a
+     * surrounding SQLite transaction reads a stale snapshot): nothing was
+     * saved, and saving again can succeed. Reported, because it points at
+     * a transaction the application opened around the request.
+     *
+     * @internal Shared with TranslateRecord and the locale actions.
+     */
+    public static function sendLockedNotification(TranslationLockException $exception): void
+    {
+        report($exception);
+
+        Notification::make()
+            ->danger()
+            ->persistent()
+            ->title(__('tipi-filament-translations::editor.notifications.locked_title'))
+            ->body(__('tipi-filament-translations::editor.notifications.locked_body'))
+            ->send();
+    }
+
+    /**
+     * @internal Shared with TranslateRecord.
+     */
     public static function sendDeletedNotification(): void
     {
         Notification::make()

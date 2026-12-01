@@ -1,0 +1,52 @@
+# Database servers for the test suite: `docker compose up -d --wait`, then
+# `composer test:all`. Each server has the "tipi_filament_translations"
+# database and the "tipi_filament_translations_secondary" database of the
+# "secondary" connection. Data lives in memory and is gone on `down`.
+#
+# The supported minimum versions (MySQL 8.4, PostgreSQL 15) and the newest
+# PostgreSQL. SQLite 3.37 runs in the image of tests/Support/sqlite337.
+name: tipi-filament-translations-tests
+
+configs:
+  secondary-database:
+    content: 'CREATE DATABASE tipi_filament_translations_secondary;'
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: secret
+      MYSQL_DATABASE: tipi_filament_translations
+    configs: [{ source: secondary-database, target: /docker-entrypoint-initdb.d/secondary.sql }]
+    ports: ['127.0.0.1:33081:3306']
+    tmpfs: [/var/lib/mysql]
+    healthcheck:
+      test: ['CMD', 'mysql', '-h', '127.0.0.1', '-uroot', '-psecret', '-e', 'SELECT 1 FROM information_schema.schemata WHERE schema_name = "tipi_filament_translations_secondary"']
+      interval: 2s
+      retries: 60
+
+  pgsql15:
+    image: postgres:15
+    environment:
+      POSTGRES_PASSWORD: secret
+      POSTGRES_DB: tipi_filament_translations
+    configs: [{ source: secondary-database, target: /docker-entrypoint-initdb.d/secondary.sql }]
+    ports: ['127.0.0.1:54335:5432']
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres', '-d', 'tipi_filament_translations_secondary']
+      interval: 2s
+      retries: 60
+
+  pgsql18:
+    image: postgres:18
+    environment:
+      POSTGRES_PASSWORD: secret
+      POSTGRES_DB: tipi_filament_translations
+    configs: [{ source: secondary-database, target: /docker-entrypoint-initdb.d/secondary.sql }]
+    ports: ['127.0.0.1:54338:5432']
+    tmpfs: [/var/lib/postgresql]
+    healthcheck:
+      test: ['CMD', 'pg_isready', '-h', '127.0.0.1', '-U', 'postgres', '-d', 'tipi_filament_translations_secondary']
+      interval: 2s
+      retries: 60

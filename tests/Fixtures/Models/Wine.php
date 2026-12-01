@@ -9,6 +9,7 @@ use Tipi\Translations\Attributes\Translatable;
 use Tipi\Translations\Concerns\HasTableTranslations;
 use Tipi\Translations\Concerns\HasTranslationStates;
 use Tipi\Translations\Contracts\TranslatableModel;
+use Tipi\Translations\Filament\Tests\Fixtures\Models\Concerns\InterceptsLocks;
 
 /**
  * Table storage, with translation states.
@@ -16,7 +17,10 @@ use Tipi\Translations\Contracts\TranslatableModel;
 #[Translatable(['name', 'description', 'tasting', 'notes', 'content', 'internal_code'])]
 class Wine extends Model implements TranslatableModel
 {
-    use HasTableTranslations;
+    use HasTableTranslations, InterceptsLocks {
+        InterceptsLocks::lockTranslationsForUpdate insteadof HasTableTranslations;
+        HasTableTranslations::lockTranslationsForUpdate as private lockTranslationsInStorage;
+    }
     use HasTranslationStates;
 
     protected $guarded = [];

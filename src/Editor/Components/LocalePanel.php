@@ -14,6 +14,8 @@ use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Support\Icons\Heroicon;
 use Tipi\Support\Locale;
+use Tipi\Translations\Exceptions\TranslationLockException;
+use Tipi\Translations\Filament\Actions\TranslateAction;
 use Tipi\Translations\Filament\Editor\RecordEditor;
 use Tipi\Translations\Filament\Support\LocaleProgress;
 use Tipi\Translations\Models\TranslationState;
@@ -78,15 +80,24 @@ final class LocalePanel extends Component
             $actions[] = Action::make('markCurrent')
                 ->label(__('tipi-filament-translations::editor.actions.mark_current'))
                 ->icon(Heroicon::OutlinedCheckCircle)
+                ->authorize(fn (): bool => $editor->canTranslate($code))
                 ->visible(fn (): bool => $panel->getProgress()->isOutdated())
-                ->action(function () use ($editor, $code): void {
-                    $editor->markCurrent($code);
+                ->action(function (Action $action) use ($editor, $code): void {
+                    try {
+                        $editor->markCurrent($code);
+                    } catch (TranslationLockException $exception) {
+                        TranslateAction::sendLockedNotification($exception);
+
+                        $action->halt();
+                    }
+
                     $this->notify(__('tipi-filament-translations::editor.notifications.marked_current', ['locale' => $this->locale->name]));
                 });
 
             $actions[] = Action::make('markOutdated')
                 ->label(__('tipi-filament-translations::editor.actions.mark_outdated'))
                 ->icon(Heroicon::OutlinedClock)
+                ->authorize(fn (): bool => $editor->canTranslate($code))
                 ->visible(fn (): bool => $panel->getProgress()->hasContent() && ! $panel->getProgress()->isOutdated())
                 ->action(function () use ($editor, $code): void {
                     $editor->markOutdated($code);
@@ -97,6 +108,7 @@ final class LocalePanel extends Component
                 $actions[] = Action::make('setWorkflowStatus')
                     ->label(__('tipi-filament-translations::editor.actions.set_status'))
                     ->icon(Heroicon::OutlinedTag)
+                    ->authorize(fn (): bool => $editor->canTranslate($code))
                     ->modalWidth('md')
                     ->fillForm(fn (): array => ['status' => $panel->getProgress()->workflowStatus])
                     ->schema([
@@ -123,7 +135,8 @@ final class LocalePanel extends Component
                 'record' => $editor->recordTitle(),
             ]))
             ->modalSubmitActionLabel(__('tipi-filament-translations::editor.actions.delete'))
-            ->visible(fn (): bool => $panel->getProgress()->hasContent() && $editor->canDelete($code))
+            ->authorize(fn (): bool => $editor->canDelete($code))
+            ->visible(fn (): bool => $panel->getProgress()->hasContent())
             ->action(function () use ($editor, $code, $panel): void {
                 $editor->deleteTranslation($code);
                 $editor->reloadLocale($panel->getRootContainer(), $code);

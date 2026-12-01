@@ -6,8 +6,8 @@ namespace Tipi\Translations\Filament\Content;
 
 use Closure;
 use Illuminate\Database\Eloquent\Model;
-use Tipi\Translations\Concerns\HasTranslationStates;
 use Tipi\Translations\Contracts\TranslatableModel;
+use Tipi\Translations\Filament\Support\Introspection;
 
 /**
  * A record's translatable content: the segments of its source locale and
@@ -144,7 +144,7 @@ final class RecordContent
 
     public function supportsDrafts(): bool
     {
-        return in_array(HasTranslationStates::class, class_uses_recursive($this->record), true);
+        return Introspection::usesStates($this->record);
     }
 
     public function draft(string $locale, string $attribute): mixed

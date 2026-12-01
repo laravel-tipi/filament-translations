@@ -22,10 +22,12 @@ use Illuminate\Support\Js;
 use Livewire\Attributes\Url;
 use LogicException;
 use Tipi\Translations\Contracts\TranslatableModel;
+use Tipi\Translations\Exceptions\TranslationLockException;
 use Tipi\Translations\Filament\Actions\TranslateAction;
 use Tipi\Translations\Filament\Editor\RecordEditor;
 use Tipi\Translations\Filament\Exceptions\TranslationConflictException;
 use Tipi\Translations\Filament\Resources\Concerns\Translatable;
+use Tipi\Translations\Filament\Support\Introspection;
 
 /**
  * The translation page of a record. Register it on a resource that uses the
@@ -92,7 +94,7 @@ abstract class TranslateRecord extends Page
         if ($this->recordEditor?->record !== $record) {
             $resource = static::getResource();
 
-            if (! in_array(Translatable::class, class_uses_recursive($resource), true)) {
+            if (! Introspection::isTranslatable($resource)) {
                 throw new LogicException("The resource [{$resource}] must use the [".Translatable::class.'] concern.');
             }
 
@@ -157,6 +159,10 @@ abstract class TranslateRecord extends Page
             return;
         } catch (ModelNotFoundException) {
             TranslateAction::sendDeletedNotification();
+
+            return;
+        } catch (TranslationLockException $exception) {
+            TranslateAction::sendLockedNotification($exception);
 
             return;
         }

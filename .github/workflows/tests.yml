@@ -7,8 +7,17 @@ on:
 permissions:
   contents: read
 
+# Every database job requires its server: an unreachable server fails the
+# tests (nothing is skipped). The tables of Localization, Translations and
+# the fixtures are created from migrations that laravel-tipi/db-schema
+# generates on each engine. The browser tests run in their own job, with
+# Playwright's Chromium, on SQLite.
+env:
+  PEST_GUARDS: --exclude-testsuite=Browser --fail-on-skipped --fail-on-empty-test-suite
+
 jobs:
-  tests:
+  sqlite:
+    name: SQLite (PHP's library), Composer and formatting
     runs-on: ubuntu-24.04
 
     steps:
@@ -19,6 +28,7 @@ jobs:
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.5'
+          extensions: dom, intl, mbstring, pdo_sqlite
           coverage: none
           tools: composer:v2
 
@@ -28,9 +38,164 @@ jobs:
       - name: Install dependencies
         run: composer install --prefer-dist --no-interaction --no-progress
 
+      - name: Audit dependencies
+        run: composer audit
+
       - name: Check formatting
         run: composer format:test
 
-      # Browser tests need Playwright: run them locally with composer test:browser.
       - name: Run tests
-        run: composer test
+        run: vendor/bin/pest $PEST_GUARDS
+
+  sqlite337:
+    name: SQLite 3.37
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: dom, intl
+          coverage: none
+          tools: composer:v2
+
+      - name: Install dependencies
+        run: composer install --prefer-dist --no-interaction --no-progress
+
+      - name: Build PHP with SQLite 3.37.2
+        run: docker build -t tipi-filament-translations-sqlite337 tests/Support/sqlite337
+
+      - name: Run tests
+        run: |
+          docker run --rm -v "$PWD":/app tipi-filament-translations-sqlite337 php -r 'echo "SQLite ", (new PDO("sqlite::memory:"))->query("select sqlite_version()")->fetchColumn(), PHP_EOL;'
+          docker run --rm -v "$PWD":/app tipi-filament-translations-sqlite337 php vendor/bin/pest $PEST_GUARDS
+
+  mysql:
+    name: MySQL 8.4
+    runs-on: ubuntu-24.04
+
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_ROOT_PASSWORD: secret
+          MYSQL_DATABASE: tipi_filament_translations
+        ports: ['3306:3306']
+        options: --health-cmd="mysqladmin ping -h 127.0.0.1 -psecret" --health-interval=2s --health-retries=30
+
+    env:
+      FILAMENT_TRANSLATIONS_TEST_DB: mysql
+      FILAMENT_TRANSLATIONS_TEST_DB_PORT: 3306
+      FILAMENT_TRANSLATIONS_TEST_DB_PASSWORD: secret
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: dom, intl, mbstring, pdo_mysql, pdo_sqlite
+          coverage: none
+          tools: composer:v2
+
+      - name: Install dependencies
+        run: composer install --prefer-dist --no-interaction --no-progress
+
+      - name: Create the secondary database
+        run: php -r '$pdo = new PDO("mysql:host=127.0.0.1;port=3306", "root", "secret"); $pdo->exec("CREATE DATABASE tipi_filament_translations_secondary"); echo "MySQL ", $pdo->query("select version()")->fetchColumn(), PHP_EOL;'
+
+      - name: Run tests
+        run: vendor/bin/pest $PEST_GUARDS
+
+  pgsql:
+    name: PostgreSQL ${{ matrix.postgres }}
+    runs-on: ubuntu-24.04
+
+    strategy:
+      fail-fast: false
+      matrix:
+        # The oldest supported release and the newest.
+        postgres: [15, 18]
+
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_PASSWORD: secret
+          POSTGRES_DB: tipi_filament_translations
+        ports: ['5432:5432']
+        options: --health-cmd="pg_isready -U postgres -d tipi_filament_translations" --health-interval=2s --health-retries=30
+
+    env:
+      FILAMENT_TRANSLATIONS_TEST_DB: pgsql
+      FILAMENT_TRANSLATIONS_TEST_DB_PORT: 5432
+      FILAMENT_TRANSLATIONS_TEST_DB_PASSWORD: secret
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: dom, intl, mbstring, pdo_pgsql, pdo_sqlite
+          coverage: none
+          tools: composer:v2
+
+      - name: Install dependencies
+        run: composer install --prefer-dist --no-interaction --no-progress
+
+      - name: Create the secondary database
+        run: php -r '$pdo = new PDO("pgsql:host=127.0.0.1;port=5432;dbname=tipi_filament_translations", "postgres", "secret"); $pdo->exec("CREATE DATABASE tipi_filament_translations_secondary"); echo $pdo->query("select version()")->fetchColumn(), PHP_EOL;'
+
+      - name: Run tests
+        run: vendor/bin/pest $PEST_GUARDS
+
+  browser:
+    name: Browser tests (Playwright)
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.5'
+          extensions: dom, intl, mbstring, pdo_sqlite
+          coverage: none
+          tools: composer:v2
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Install dependencies
+        run: composer install --prefer-dist --no-interaction --no-progress
+
+      - name: Install Playwright and Chromium
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+
+      # Publishes Filament's assets first, then runs the Browser suite with
+      # --fail-on-skipped and --fail-on-empty-test-suite.
+      - name: Run browser tests
+        run: composer test:browser
+
+      - name: Upload screenshots of failures
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: browser-screenshots
+          path: tests/Browser/Screenshots
+          if-no-files-found: ignore

@@ -16,49 +16,90 @@ use Filament\Schemas\SchemasServiceProvider;
 use Filament\Support\SupportServiceProvider;
 use Filament\Tables\TablesServiceProvider;
 use Filament\Widgets\WidgetsServiceProvider;
-use Illuminate\Support\Facades\Gate;
-use Illuminate\Support\Facades\Schema;
+use Illuminate\Filesystem\Filesystem;
+use Illuminate\Support\Facades\File;
+use InvalidArgumentException;
 use Livewire\ComponentHookRegistry;
 use Livewire\LivewireServiceProvider;
 use Orchestra\Testbench\TestCase as Orchestra;
 use RyanChandler\BladeCaptureDirective\BladeCaptureDirectiveServiceProvider;
 use StijnVanouplines\BladeCountryFlags\BladeCountryFlagsServiceProvider;
+use Tipi\DbSchema\DbSchemaServiceProvider;
 use Tipi\Localization\Actions\CreateLocale;
 use Tipi\Localization\Data\CreateLocaleData;
 use Tipi\Localization\Filament\FilamentLocalizationServiceProvider;
-use Tipi\Localization\LocaleContexts;
-use Tipi\Localization\LocaleRegistry;
 use Tipi\Localization\LocalizationServiceProvider;
+use Tipi\Localization\Models\Locale;
+use Tipi\Localization\Models\LocaleContext;
 use Tipi\Support\Enums\TextDirection;
 use Tipi\Translations\Filament\FilamentTranslationsServiceProvider;
 use Tipi\Translations\Filament\Tests\Fixtures\AdminPanelProvider;
 use Tipi\Translations\Filament\Tests\Fixtures\EditorSettings;
-use Tipi\Translations\Filament\Tests\Fixtures\Models\Region;
+use Tipi\Translations\Filament\Tests\Fixtures\FixturesServiceProvider;
+use Tipi\Translations\Filament\Tests\Fixtures\LockInterceptor;
 use Tipi\Translations\Filament\Tests\Fixtures\Models\User;
-use Tipi\Translations\Filament\Tests\Fixtures\Models\Wine;
 use Tipi\Translations\Filament\Tests\Fixtures\PartnersPanelProvider;
-use Tipi\Translations\Filament\Tests\Fixtures\PublicSite;
-use Tipi\Translations\Filament\Tests\Fixtures\RegionPolicy;
 use Tipi\Translations\Filament\Tests\Fixtures\TranslatorsPanelProvider;
-use Tipi\Translations\Filament\Tests\Fixtures\WinePolicy;
 use Tipi\Translations\TranslationsServiceProvider;
 
 /**
- * Database-driven locales, in display order:
+ * Locales, in display order (database locales driver, the default):
  *
  * - en English (global default), ka Georgian, de German, ar Arabic (RTL),
  *   all active; fr French, inactive.
  *
- * Contexts: "web" (default context, every active locale) is where content
- * is published; "admin" (en, ka; default ka) is the admin panel's
- * interface context.
+ * With the "config" locales driver, which has no inactive locales, French
+ * is left out.
+ *
+ * Contexts (declared in the configuration, whatever the contexts driver):
+ * "web" (default context, every active locale) is where content is
+ * published; "admin" (en, ka; default ka) is the admin panel's interface
+ * context.
  *
  * Panels: "admin" at /admin (context "admin"), "partners" at /partners,
  * "translators" at /translators (context "admin", through the Filament
  * Localization plugin).
+ *
+ * The engine is SQLite in memory unless FILAMENT_TRANSLATIONS_TEST_DB is
+ * "mysql" or "pgsql" (see engine()). Every test starts from empty
+ * databases with the tables an application would have: migrations that
+ * DB Schema generates (schema:generate) from Localization's schemas,
+ * Translations' schemas (shared table and translation states, both
+ * enabled) and the fixture schemas (tests/Fixtures/Schemas), then
+ * migrate. An unreachable server fails the tests; nothing is skipped.
  */
 abstract class TestCase extends Orchestra
 {
+    public const array ENGINES = ['sqlite', 'mysql', 'pgsql'];
+
+    /**
+     * Generated migration directories, by engine and configuration.
+     *
+     * @var array<string, string>
+     */
+    private static array $generated = [];
+
+    /**
+     * Localization's storage drivers and models. Change them with
+     * useLocalization().
+     *
+     * @var array{locales: 'config'|'database', contexts: 'config'|'database', locale_model: class-string<Locale>, context_model: class-string<LocaleContext>}
+     */
+    protected array $localization = [
+        'locales' => 'database',
+        'contexts' => 'config',
+        'locale_model' => Locale::class,
+        'context_model' => LocaleContext::class,
+    ];
+
+    /**
+     * Options below tipi.translations, by dotted key, on top of both
+     * package tables enabled. Change them with useTranslations().
+     *
+     * @var array<string, mixed>
+     */
+    protected array $translations = [];
+
     protected function getPackageProviders($app): array
     {
         return [
@@ -78,6 +119,7 @@ abstract class TestCase extends Orchestra
             // Livewire wires up the component hooks registered before it
             // boots, Filament's partial rendering among them.
             LivewireServiceProvider::class,
+            DbSchemaServiceProvider::class,
             LocalizationServiceProvider::class,
             TranslationsServiceProvider::class,
             FilamentTranslationsServiceProvider::class,
@@ -86,6 +128,7 @@ abstract class TestCase extends Orchestra
             AdminPanelProvider::class,
             PartnersPanelProvider::class,
             TranslatorsPanelProvider::class,
+            FixturesServiceProvider::class,
         ];
     }
 
@@ -95,61 +138,124 @@ abstract class TestCase extends Orchestra
 
         $config->set('app.key', 'base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=');
         $config->set('auth.providers.users.model', User::class);
+        // The database holds the tables of the packages and fixtures only.
+        $config->set('cache.default', 'array');
+        $config->set('session.driver', 'array');
         $config->set('database.default', 'testing');
+        $config->set('database.connections.testing', self::connection('testing'));
+        $config->set('database.connections.secondary', self::connection('secondary'));
 
-        // SQLite in memory by default; TRANSLATIONS_TEST_DB=mysql|mariadb|pgsql
-        // runs on the servers of the Translations package's compose.yaml.
-        $driver = getenv('TRANSLATIONS_TEST_DB') ?: 'sqlite';
+        $config->set('tipi.localization.locales', [
+            'driver' => $this->localization['locales'],
+            'default' => 'en',
+            'definitions' => [
+                ['code' => 'en', 'name' => 'English', 'native_name' => 'English', 'native_abbreviation' => 'EN', 'country_code' => 'GB'],
+                ['code' => 'ka', 'name' => 'Georgian', 'native_name' => 'ქართული', 'country_code' => 'GE'],
+                ['code' => 'de', 'name' => 'German', 'native_name' => 'Deutsch', 'country_code' => 'DE'],
+                ['code' => 'ar', 'name' => 'Arabic', 'native_name' => 'العربية', 'text_direction' => 'rtl'],
+            ],
+        ]);
+        $config->set('tipi.localization.contexts', [
+            'driver' => $this->localization['contexts'],
+            'default' => 'web',
+            'definitions' => [
+                'web' => ['locales' => '*'],
+                'admin' => ['locales' => ['en', 'ka'], 'default' => 'ka'],
+            ],
+        ]);
+        $config->set('tipi.localization.database.models', [
+            'locale' => $this->localization['locale_model'],
+            'context' => $this->localization['context_model'],
+        ]);
 
-        if ($driver !== 'sqlite') {
-            if (! in_array($driver, ['mysql', 'mariadb', 'pgsql'], true)) {
-                throw new \RuntimeException("Unknown test database [{$driver}].");
-            }
-
-            $config->set('database.connections.testing', [
-                'driver' => $driver,
-                'host' => getenv('TRANSLATIONS_TEST_DB_HOST') ?: '127.0.0.1',
-                'port' => getenv('TRANSLATIONS_TEST_DB_PORT') ?: ($driver === 'pgsql' ? '5432' : '3306'),
-                'database' => getenv('TRANSLATIONS_TEST_DB_DATABASE') ?: 'tipi',
-                'username' => getenv('TRANSLATIONS_TEST_DB_USERNAME') ?: ($driver === 'pgsql' ? 'postgres' : 'root'),
-                'password' => getenv('TRANSLATIONS_TEST_DB_PASSWORD') ?: '',
-                'charset' => $driver === 'pgsql' ? 'utf8' : 'utf8mb4',
-                'collation' => $driver === 'pgsql' ? null : 'utf8mb4_unicode_ci',
-                'prefix' => '',
-                'search_path' => 'public',
-            ]);
+        // Both package tables, which the fixture models use, are opt-in.
+        foreach (['shared.register_schema' => true, 'states.register_schema' => true, ...$this->translations] as $option => $value) {
+            $config->set("tipi.translations.{$option}", $value);
         }
 
-        $config->set('localization.locales_driver', 'database');
-        $config->set('localization.contexts_driver', 'config');
-        $config->set('localization.default_context', 'web');
-        $config->set('localization.contexts', [
-            'web' => ['locales' => '*'],
-            'admin' => ['locales' => ['en', 'ka'], 'default' => 'ka'],
+        // DB Schema generates the migrations into a directory of this
+        // process, once per engine and configuration.
+        $directory = $this->schemaDirectory();
+
+        $config->set('tipi.db-schema.discover', [__DIR__.'/Fixtures/Schemas' => 'Tipi\\Translations\\Filament\\Tests\\Fixtures\\Schemas']);
+        $config->set('tipi.db-schema.paths', [
+            'snapshots' => "{$directory}/schemas",
+            'migrations' => "{$directory}/migrations",
+            'lock' => "{$directory}/schema-generate.lock",
         ]);
     }
 
-    protected function defineRoutes($router): void
+    /**
+     * The engine of the test run: "sqlite" (in memory, the default),
+     * "mysql" or "pgsql". Any other value fails, so a typo can't fall back
+     * to SQLite. Servers are configured with FILAMENT_TRANSLATIONS_TEST_DB_HOST,
+     * _PORT, _DATABASE, _USERNAME and _PASSWORD; the "secondary" connection
+     * uses the database "{database}_secondary", which must exist.
+     */
+    public static function engine(): string
     {
-        PublicSite::routes();
+        $engine = getenv('FILAMENT_TRANSLATIONS_TEST_DB');
+
+        if ($engine === false) {
+            return 'sqlite';
+        }
+
+        if (! in_array($engine, self::ENGINES, true)) {
+            throw new InvalidArgumentException("FILAMENT_TRANSLATIONS_TEST_DB must be sqlite, mysql or pgsql, [{$engine}] given.");
+        }
+
+        return $engine;
     }
 
     /**
-     * Whether this process cleared a server database left by an earlier run.
+     * @return array<string, mixed>
      */
-    private static bool $wiped = false;
-
-    protected function defineDatabaseMigrations(): void
+    public static function connection(string $name): array
     {
-        if (! self::$wiped && $this->app['config']->get('database.connections.testing.driver') !== 'sqlite') {
-            Schema::dropAllTables();
-            self::$wiped = true;
+        $driver = self::engine();
+
+        if ($driver === 'sqlite') {
+            return ['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '', 'foreign_key_constraints' => true];
         }
 
-        $this->loadLaravelMigrations();
-        $this->loadMigrationsFrom(dirname(__DIR__).'/vendor/laravel-tipi/localization/database/migrations');
-        $this->loadMigrationsFrom(dirname(__DIR__).'/vendor/laravel-tipi/translations/database/migrations');
-        $this->loadMigrationsFrom(__DIR__.'/Fixtures/migrations');
+        $database = getenv('FILAMENT_TRANSLATIONS_TEST_DB_DATABASE') ?: 'tipi_filament_translations';
+
+        return [
+            'driver' => $driver,
+            'host' => getenv('FILAMENT_TRANSLATIONS_TEST_DB_HOST') ?: '127.0.0.1',
+            'port' => getenv('FILAMENT_TRANSLATIONS_TEST_DB_PORT') ?: ($driver === 'pgsql' ? '5432' : '3306'),
+            'database' => $name === 'secondary' ? "{$database}_secondary" : $database,
+            'username' => getenv('FILAMENT_TRANSLATIONS_TEST_DB_USERNAME') ?: ($driver === 'pgsql' ? 'postgres' : 'root'),
+            'password' => getenv('FILAMENT_TRANSLATIONS_TEST_DB_PASSWORD') ?: '',
+            'charset' => $driver === 'pgsql' ? 'utf8' : 'utf8mb4',
+            'collation' => $driver === 'pgsql' ? null : 'utf8mb4_unicode_ci',
+            'prefix' => '',
+            'search_path' => 'public',
+            'strict' => true,
+        ];
+    }
+
+    /**
+     * Every test starts from empty databases, then runs the migrations DB
+     * Schema generated for the configuration (once per process).
+     */
+    protected function defineDatabaseMigrations(): void
+    {
+        if (self::engine() !== 'sqlite') {
+            foreach (['testing', 'secondary'] as $connection) {
+                $this->artisan('db:wipe', ['--database' => $connection, '--force' => true])->assertSuccessful();
+            }
+        }
+
+        $directory = $this->schemaDirectory();
+
+        if (! isset(self::$generated[$directory])) {
+            $this->artisan('schema:generate', ['--no-interaction' => true])->assertSuccessful();
+
+            self::$generated[$directory] = "{$directory}/migrations";
+        }
+
+        $this->artisan('migrate', ['--path' => self::$generated[$directory], '--realpath' => true, '--force' => true])->assertSuccessful();
     }
 
     /**
@@ -168,7 +274,72 @@ abstract class TestCase extends Orchestra
     {
         parent::setUp();
 
+        $this->prepare();
+    }
+
+    /**
+     * Start a new application with other Localization drivers or models.
+     * The database is prepared again and the locales seeded.
+     *
+     * @param  'config'|'database'  $locales
+     * @param  'config'|'database'  $contexts
+     * @param  class-string<Locale>  $localeModel
+     * @param  class-string<LocaleContext>  $contextModel
+     */
+    public function useLocalization(
+        string $locales = 'database',
+        string $contexts = 'database',
+        string $localeModel = Locale::class,
+        string $contextModel = LocaleContext::class,
+    ): void {
+        $this->localization = [
+            'locales' => $locales,
+            'contexts' => $contexts,
+            'locale_model' => $localeModel,
+            'context_model' => $contextModel,
+        ];
+
+        $this->reloadApplication();
+        $this->prepare();
+    }
+
+    /**
+     * Start a new application with other Translations options (dotted keys
+     * below tipi.translations: custom models, tables and connections).
+     * The database is prepared again and the locales seeded.
+     *
+     * @param  array<string, mixed>  $options
+     */
+    public function useTranslations(array $options): void
+    {
+        $this->translations = $options;
+
+        $this->reloadApplication();
+        $this->prepare();
+    }
+
+    /**
+     * Seed the locales and enter the admin panel, as a request to it would.
+     */
+    private function prepare(): void
+    {
         EditorSettings::reset();
+        LockInterceptor::reset();
+
+        $this->seedLocales();
+
+        Filament::setCurrentPanel(Filament::getPanel('admin'));
+    }
+
+    /**
+     * The locales of the class comment, through Localization's CreateLocale
+     * action ("database" locales driver only).
+     */
+    private function seedLocales(): void
+    {
+        if ($this->localization['locales'] !== 'database') {
+            return;
+        }
 
         $create = $this->app->make(CreateLocale::class);
 
@@ -177,14 +348,43 @@ abstract class TestCase extends Orchestra
         $create->execute(new CreateLocaleData(code: 'de', name: 'German', nativeName: 'Deutsch', countryCode: 'DE', active: true));
         $create->execute(new CreateLocaleData(code: 'ar', name: 'Arabic', nativeName: 'العربية', textDirection: TextDirection::Rtl, active: true));
         $create->execute(new CreateLocaleData(code: 'fr', name: 'French', nativeName: 'Français', countryCode: 'FR'));
+    }
 
-        $this->app->make(LocaleRegistry::class)->flush();
-        $this->app->make(LocaleContexts::class)->flush();
+    /**
+     * The DB Schema directory of the current engine and configuration.
+     */
+    private function schemaDirectory(): string
+    {
+        static $directories = [];
 
-        Gate::policy(Wine::class, WinePolicy::class);
-        Gate::policy(Region::class, RegionPolicy::class);
+        $key = self::engine().':'.json_encode([$this->localization, $this->translations], JSON_THROW_ON_ERROR);
 
-        Filament::setCurrentPanel(Filament::getPanel('admin'));
+        if (! isset($directories[$key])) {
+            $directories[$key] = self::temporaryDirectory();
+            File::ensureDirectoryExists("{$directories[$key]}/migrations");
+        }
+
+        return $directories[$key];
+    }
+
+    /**
+     * A new directory below this process's temporary directory, which is
+     * removed when the process ends.
+     */
+    public static function temporaryDirectory(): string
+    {
+        static $root = null;
+
+        if ($root === null) {
+            $root = sys_get_temp_dir().'/tipi-filament-translations-tests-'.getmypid().'-'.bin2hex(random_bytes(4));
+            register_shutdown_function(static fn () => (new Filesystem)->deleteDirectory($root));
+        }
+
+        $directory = $root.'/'.bin2hex(random_bytes(6));
+
+        File::ensureDirectoryExists($directory);
+
+        return $directory;
     }
 
     /**

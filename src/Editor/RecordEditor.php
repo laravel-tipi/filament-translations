@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tipi\Translations\Filament\Editor;
 
 use BackedEnum;
+use Closure;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Select;
@@ -20,6 +21,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\ValidationException;
 use LogicException;
 use Tipi\Localization\LocaleContext;
+use Tipi\Localization\LocaleContexts;
 use Tipi\Localization\LocaleRegistry;
 use Tipi\Support\Locale;
 use Tipi\Translations\Concerns\HasTranslationStates;
@@ -34,7 +36,7 @@ use Tipi\Translations\Filament\Content\SegmentText;
 use Tipi\Translations\Filament\Editor\Components\LocaleNavigation;
 use Tipi\Translations\Filament\Editor\Components\LocalePanel;
 use Tipi\Translations\Filament\Exceptions\TranslationConflictException;
-use Tipi\Translations\Filament\Support\ContentContext;
+use Tipi\Translations\Filament\Support\Introspection;
 use Tipi\Translations\Filament\Support\LocaleProgress;
 use Tipi\Translations\Filament\Support\TranslationProgress;
 use Tipi\Translations\Filament\TranslationEditor;
@@ -103,7 +105,11 @@ final class RecordEditor
 
     public const string PUBLISH = 'publish';
 
-    public readonly LocaleContext $context;
+    private readonly LocaleRegistry $registry;
+
+    private readonly LocaleContexts $contexts;
+
+    private ?LocaleContext $context = null;
 
     /**
      * @var Collection<string, Locale>|null
@@ -135,7 +141,25 @@ final class RecordEditor
         public readonly TranslationEditor $config,
         public readonly Model&TranslatableModel $record,
     ) {
-        $this->context = app(ContentContext::class)->get($config->getContext());
+        // Localization's request-scoped services, resolved once per editor.
+        $this->registry = app(LocaleRegistry::class);
+        $this->contexts = app(LocaleContexts::class);
+    }
+
+    /**
+     * The locale context the content is published in (see
+     * TranslationEditor::context()), which is not the context of the panel
+     * the editor runs in.
+     */
+    public function context(): LocaleContext
+    {
+        if ($this->context !== null) {
+            return $this->context;
+        }
+
+        $name = $this->config->getContext();
+
+        return $this->context = $name === null ? $this->contexts->default() : $this->contexts->get($name);
     }
 
     /*
@@ -153,7 +177,7 @@ final class RecordEditor
     {
         $configured = $this->config->getSourceLocale($this->record);
 
-        return $configured === null ? $this->registry()->default() : $this->registry()->get($configured);
+        return $configured === null ? $this->registry->default() : $this->registry->get($configured);
     }
 
     /**
@@ -180,7 +204,7 @@ final class RecordEditor
         $offered = $this->offeredLocales();
         $source = $this->sourceLocale()->code;
 
-        return $this->registry()->all()->filter(
+        return $this->registry->all()->filter(
             fn (Locale $locale): bool => $locale->code !== $target
                 && ($locale->code === $source || $offered->has($locale->code) || in_array($locale->code, $stored, true)),
         );
@@ -199,8 +223,8 @@ final class RecordEditor
             return $requested;
         }
 
-        if (! $this->config->isComparison() && $targets->has($this->context->defaultCode())) {
-            return $this->context->defaultCode();
+        if (! $this->config->isComparison() && $targets->has($this->context()->defaultCode())) {
+            return $this->context()->defaultCode();
         }
 
         $needsWork = $targets->first(fn (Locale $locale): bool => $this->localeProgress($locale->code)->needsWork());
@@ -219,7 +243,7 @@ final class RecordEditor
             return $this->offeredLocales;
         }
 
-        $registry = $this->registry();
+        $registry = $this->registry;
         $codes = $this->config->getLocales($this->record);
 
         if ($codes !== null) {
@@ -230,18 +254,13 @@ final class RecordEditor
             return $this->offeredLocales = $registry->all()->only($codes);
         }
 
-        $codes = $this->context->codes();
+        $codes = $this->context()->codes();
 
         if ($this->config->hasInactiveLocales()) {
             $codes = [...$codes, ...$registry->all()->filter(fn (Locale $locale): bool => $locale->isInactive())->keys()];
         }
 
         return $this->offeredLocales = $registry->all()->only($codes);
-    }
-
-    private function registry(): LocaleRegistry
-    {
-        return app(LocaleRegistry::class);
     }
 
     /*
@@ -381,7 +400,7 @@ final class RecordEditor
         }
 
         $content = $this->content();
-        $target = $this->registry()->find($locale);
+        $target = $this->registry->find($locale);
         $schema = $target === null ? $this->schema() : ($this->localeSchemas[$locale] ??= $this->buildSchema($target));
         $segments = [];
 
@@ -451,7 +470,7 @@ final class RecordEditor
             foreach ($schema->attributes() as $attribute) {
                 if (! $schema->node($attribute) instanceof TextNode) {
                     throw new LogicException(sprintf(
-                        'The translation form field [%s] has several texts, so a partial translation is saved as a draft until it is complete. Add the [%s] trait to [%s] (and run its migration).',
+                        'The translation form field [%s] has several texts, so a partial translation is saved as a draft until it is complete. Add the [%s] trait to [%s] (translation states: enable [tipi.translations.states.register_schema] and generate the table with schema:generate).',
                         $attribute,
                         HasTranslationStates::class,
                         $this->record::class,
@@ -740,55 +759,6 @@ final class RecordEditor
         $text = trim(str_replace(["\r\n", "\r"], "\n", $text));
 
         return $text === '' ? null : $text;
-    }
-
-    /**
-     * Put the reference's text of a segment into the target.
-     */
-    public function copyReference(Schema $root, string $locale, string $key): void
-    {
-        $this->authorizeTranslate($locale);
-
-        $segment = $this->segments($locale)[$key] ?? null;
-        $reference = $root->getRawState()[self::REFERENCE] ?? null;
-
-        if ($segment === null) {
-            return;
-        }
-
-        $text = is_string($reference) && $this->referenceOptions($locale)->has($reference)
-            ? $this->referenceText($reference, $segment)
-            : $segment->text;
-
-        $this->fill($root, $locale, $key, $text ?? $segment->text);
-    }
-
-    /**
-     * Take the text someone else saved for a conflicting segment.
-     */
-    public function useTheirs(Schema $root, string $locale, string $key): void
-    {
-        $this->authorizeTranslate($locale);
-
-        $conflict = $this->conflicts($root->getRawState(), $locale)['segments'][$key] ?? null;
-
-        if (! is_array($conflict)) {
-            return;
-        }
-
-        $this->fill($root, $locale, $key, is_string($conflict['theirs'] ?? null) ? $conflict['theirs'] : null);
-
-        $conflicts = $this->conflicts($root->getRawState(), $locale);
-        unset($conflicts['segments'][$key]);
-        $this->setConflicts($root, $locale, $conflicts);
-    }
-
-    private function fill(Schema $root, string $locale, string $key, ?string $text): void
-    {
-        $root->fillPartially(
-            [self::TRANSLATIONS => [$locale => [$key => $text]]],
-            [self::TRANSLATIONS.'.'.$locale.'.'.$key],
-        );
     }
 
     public function switchLocale(Component $navigation, ?string $locale, ?string $previous): void
@@ -1353,7 +1323,7 @@ final class RecordEditor
 
     public function supportsStates(): bool
     {
-        return TranslationProgress::supportsStates($this->record);
+        return Introspection::usesStates($this->record);
     }
 
     /**
@@ -1365,32 +1335,42 @@ final class RecordEditor
 
         // Reviewed against the current source: every translated segment is
         // current, with the fingerprint of the source text it now matches.
-        $this->record->lockTranslationsForUpdate(function () use ($locale): void {
-            $this->flush();
-            $content = $this->content();
-
-            foreach ($this->attributes() as $attribute) {
-                $hashes = [];
-
-                foreach ($content->segments()[$attribute] ?? [] as $segment) {
-                    $hashes[$segment->path] = $segment->hash();
-                }
-
-                // Both layers: the published translation and the draft.
-                $current = fn (bool $published): ?array => array_intersect_key($hashes, $content->alignment($locale, $attribute, $published)->texts) ?: null;
-
-                $this->record->setTranslationSource($attribute, $locale, $current(true));
-
-                $draft = $content->draft($locale, $attribute);
-
-                if ($draft !== null) {
-                    $this->record->setTranslationDraft($attribute, $locale, $draft, $current(false));
-                }
-            }
+        // The sources and the outdated mark change together, or not at all.
+        $this->record->getConnection()->transaction(function () use ($locale): void {
+            $this->record->lockTranslationsForUpdate(fn () => $this->currentSources($locale));
+            $this->record->markTranslationCurrent($locale);
         });
 
-        $this->record->markTranslationCurrent($locale);
         $this->flush();
+    }
+
+    /**
+     * Inside the lock: record the current source of every translated
+     * segment of the locale, in both layers.
+     */
+    private function currentSources(string $locale): void
+    {
+        $this->flush();
+        $content = $this->content();
+
+        foreach ($this->attributes() as $attribute) {
+            $hashes = [];
+
+            foreach ($content->segments()[$attribute] ?? [] as $segment) {
+                $hashes[$segment->path] = $segment->hash();
+            }
+
+            // Both layers: the published translation and the draft.
+            $current = fn (bool $published): ?array => array_intersect_key($hashes, $content->alignment($locale, $attribute, $published)->texts) ?: null;
+
+            $this->record->setTranslationSource($attribute, $locale, $current(true));
+
+            $draft = $content->draft($locale, $attribute);
+
+            if ($draft !== null) {
+                $this->record->setTranslationDraft($attribute, $locale, $draft, $current(false));
+            }
+        }
     }
 
     /**
@@ -1427,7 +1407,7 @@ final class RecordEditor
     public function localeProgress(string $locale): LocaleProgress
     {
         return $this->progress()->locale($locale)
-            ?? TranslationProgress::of($this->content(), $this->registry()->all()->only([$locale]))->locale($locale);
+            ?? TranslationProgress::of($this->content(), $this->registry->all()->only([$locale]))->locale($locale);
     }
 
     /**
@@ -1440,12 +1420,36 @@ final class RecordEditor
             return null;
         }
 
-        $resolved = app(ContentContext::class)->run(
-            $this->context,
-            fn () => $this->record->resolveTranslation($attribute, $locale),
-        );
+        $resolved = $this->inContentContext(fn () => $this->record->resolveTranslation($attribute, $locale));
 
-        return $resolved->isFallback() ? $this->registry()->find((string) $resolved->locale) : null;
+        return $resolved->isFallback() ? $this->registry->find((string) $resolved->locale) : null;
+    }
+
+    /**
+     * Run the callback with the content context current, so fallback
+     * resolves as readers of that context see it.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $callback
+     * @return T
+     */
+    private function inContentContext(Closure $callback): mixed
+    {
+        $context = $this->context();
+        $previous = $this->contexts->current()->name;
+
+        if ($previous === $context->name) {
+            return $callback();
+        }
+
+        $this->contexts->setCurrent($context->name);
+
+        try {
+            return $callback();
+        } finally {
+            $this->contexts->setCurrent($previous);
+        }
     }
 
     public function flush(): void

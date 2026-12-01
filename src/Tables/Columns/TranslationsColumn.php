@@ -13,9 +13,8 @@ use Tipi\Translations\Contracts\TranslatableModel;
 use Tipi\Translations\Filament\Actions\TranslateAction;
 use Tipi\Translations\Filament\Content\ContentSchema;
 use Tipi\Translations\Filament\Editor\RecordEditor;
-use Tipi\Translations\Filament\Resources\Concerns\Translatable;
+use Tipi\Translations\Filament\Support\Introspection;
 use Tipi\Translations\Filament\Support\LocaleProgress;
-use Tipi\Translations\Filament\Support\TranslationProgress;
 use Tipi\Translations\Filament\TranslationEditor;
 
 /**
@@ -91,7 +90,7 @@ class TranslationsColumn extends Column
             $query->withTranslations();
         }
 
-        if (TranslationProgress::supportsStates($model) && ! array_key_exists('translationStates', $query->getEagerLoads())) {
+        if (Introspection::usesStates($model) && ! array_key_exists('translationStates', $query->getEagerLoads())) {
             $query->with('translationStates');
         }
 
@@ -161,10 +160,9 @@ class TranslationsColumn extends Column
             return $this->editorConfig;
         }
 
-        $livewire = $this->getLivewire();
-        $resource = method_exists($livewire, 'getResource') ? $livewire::getResource() : null;
+        $resource = Introspection::translatableResourceOf($this->getLivewire());
 
-        if (is_string($resource) && in_array(Translatable::class, class_uses_recursive($resource), true)) {
+        if ($resource !== null) {
             return $this->editorConfig = $resource::getTranslationEditor();
         }
 

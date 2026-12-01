@@ -6,7 +6,6 @@ providers:
   - RyanChandler\BladeCaptureDirective\BladeCaptureDirectiveServiceProvider
   - BladeUI\Heroicons\BladeHeroiconsServiceProvider
   - BladeUI\Icons\BladeIconsServiceProvider
-  - Livewire\LivewireServiceProvider
   - Filament\Support\SupportServiceProvider
   - Filament\Actions\ActionsServiceProvider
   - Filament\Forms\FormsServiceProvider
@@ -16,18 +15,21 @@ providers:
   - Filament\Tables\TablesServiceProvider
   - Filament\Widgets\WidgetsServiceProvider
   - Filament\FilamentServiceProvider
+  - Livewire\LivewireServiceProvider
+  - Tipi\DbSchema\DbSchemaServiceProvider
   - Tipi\Localization\LocalizationServiceProvider
   - Tipi\Translations\TranslationsServiceProvider
   - Tipi\Translations\Filament\FilamentTranslationsServiceProvider
+  - StijnVanouplines\BladeCountryFlags\BladeCountryFlagsServiceProvider
+  - Tipi\Localization\Filament\FilamentLocalizationServiceProvider
   - Tipi\Translations\Filament\Tests\Fixtures\WorkbenchServiceProvider
+  - Tipi\Translations\Filament\Tests\Fixtures\FixturesServiceProvider
   - Tipi\Translations\Filament\Tests\Fixtures\AdminPanelProvider
   - Tipi\Translations\Filament\Tests\Fixtures\PartnersPanelProvider
+  - Tipi\Translations\Filament\Tests\Fixtures\TranslatorsPanelProvider
 
-migrations:
-  - vendor/orchestra/testbench-core/laravel/migrations
-  - vendor/laravel-tipi/localization/database/migrations
-  - vendor/laravel-tipi/translations/database/migrations
-  - tests/Fixtures/migrations
+# The tables come from DB Schema (schema:generate below), as in TestCase.
+migrations: false
 
 workbench:
   start: /admin
@@ -35,6 +37,8 @@ workbench:
   build:
     - create-sqlite-db
     - db-wipe
+    - schema-generate:
+        --no-interaction: true
     - migrate-fresh:
         --seed: true
         --seeder: Tipi\Translations\Filament\Tests\Fixtures\WorkbenchSeeder

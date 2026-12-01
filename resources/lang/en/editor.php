@@ -138,6 +138,8 @@ return [
         'conflict_source' => ':locale › :field: its source text changed',
         'conflict_structure' => ':locale › :field: its source structure changed',
         'deleted_record' => 'Not saved: this record was deleted',
+        'locked_title' => 'Not saved: the translations could not be locked',
+        'locked_body' => 'Nothing was written and your texts are still in the form. Save again.',
         'marked_current' => ':locale marked as up to date',
         'marked_outdated' => ':locale marked as outdated',
         'status_updated' => ':locale status updated',

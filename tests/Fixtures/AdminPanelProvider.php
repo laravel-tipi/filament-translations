@@ -8,6 +8,8 @@ use Filament\Panel;
 use Filament\PanelProvider;
 use Tipi\Localization\Http\Middleware\UseLocaleContext;
 use Tipi\Translations\Filament\FilamentTranslationsPlugin;
+use Tipi\Translations\Filament\Tests\Fixtures\Resources\CorkResource;
+use Tipi\Translations\Filament\Tests\Fixtures\Resources\EstateResource;
 use Tipi\Translations\Filament\Tests\Fixtures\Resources\GrapeResource;
 use Tipi\Translations\Filament\Tests\Fixtures\Resources\RegionResource;
 use Tipi\Translations\Filament\Tests\Fixtures\Resources\WineResource;
@@ -26,7 +28,7 @@ final class AdminPanelProvider extends PanelProvider
             ->id('admin')
             ->path('admin')
             ->login()
-            ->resources([WineResource::class, GrapeResource::class, RegionResource::class])
+            ->resources([WineResource::class, GrapeResource::class, RegionResource::class, CorkResource::class, EstateResource::class])
             ->middleware([...PanelMiddleware::web(), UseLocaleContext::with('admin')])
             ->persistentMiddleware([UseLocaleContext::class])
             ->authMiddleware(PanelMiddleware::auth())
