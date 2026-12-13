@@ -7,12 +7,15 @@ namespace Tipi\Translations\Filament\Editor\Components;
 use BackedEnum;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
+use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\Select;
 use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Component;
 use Filament\Schemas\Components\Group;
+use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Support\Icons\Heroicon;
+use Illuminate\Support\Str;
 use Tipi\Support\Locale;
 use Tipi\Translations\Exceptions\TranslationLockException;
 use Tipi\Translations\Filament\Actions\TranslateAction;
@@ -58,11 +61,37 @@ final class LocalePanel extends Component
         $editor = $this->editor;
         $code = $this->locale->code;
 
-        return $this->content ??= Group::make(fn (): array => array_values(array_map(
-            fn (string $attribute, array $segments): AttributeGroup => AttributeGroup::make($editor, $this->locale, $attribute, $segments),
-            array_keys($groups = $editor->segmentsByAttribute($code)),
-            $groups,
-        )))
+        return $this->content ??= Group::make(function () use ($editor, $code): array {
+            $groups = [];
+            $shared = [];
+
+            foreach ($editor->segmentsByAttribute($code) as $attribute => $segments) {
+                $group = AttributeGroup::make($editor, $this->locale, $attribute, $segments);
+
+                // Away from the default position, what is the same at
+                // every position is out of the way.
+                if ($editor->dimensions() !== [] && ! $editor->isDefaultPosition() && ! $editor->variesByPosition($attribute)) {
+                    $shared[] = $group;
+                } else {
+                    $groups[] = $group;
+                }
+            }
+
+            if ($shared !== []) {
+                $groups[] = Section::make(__('tipi-filament-translations::editor.position.shared', [
+                    'dimensions' => Str::lower(implode(__('tipi-filament-translations::editor.position.and'), $editor->dimensions())),
+                ]))
+                    ->description(__('tipi-filament-translations::editor.position.shared_description'))
+                    ->collapsible()
+                    ->collapsed()
+                    ->compact()
+                    ->key("tipi-translation-shared-{$code}")
+                    ->extraAttributes(['class' => 'fi-tipi-tr-shared'])
+                    ->schema($shared);
+            }
+
+            return $groups;
+        })
             ->statePath(RecordEditor::TRANSLATIONS.'.'.$code)
             ->dehydrated(fn (Group $component): bool => $editor->isChanged($component->getRootContainer(), $code))
             ->validatedWhenNotDehydrated(false);
@@ -74,7 +103,7 @@ final class LocalePanel extends Component
         $code = $this->locale->code;
         $panel = $this;
 
-        $actions = [];
+        $actions = [$this->copyAction()];
 
         if ($editor->supportsStates()) {
             $actions[] = Action::make('markCurrent')
@@ -130,10 +159,16 @@ final class LocalePanel extends Component
             ->color('danger')
             ->requiresConfirmation()
             ->modalHeading(fn (): string => __('tipi-filament-translations::editor.actions.delete_heading', ['locale' => $this->locale->name]))
-            ->modalDescription(fn (): string => __('tipi-filament-translations::editor.actions.delete_description', [
-                'locale' => $this->locale->name,
-                'record' => $editor->recordTitle(),
-            ]))
+            ->modalDescription(fn (): string => $editor->dimensions() === [] || $editor->isDefaultPosition()
+                ? __('tipi-filament-translations::editor.actions.delete_description', [
+                    'locale' => $this->locale->name,
+                    'record' => $editor->recordTitle(),
+                ])
+                : __('tipi-filament-translations::editor.actions.delete_position_description', [
+                    'locale' => $this->locale->name,
+                    'record' => $editor->recordTitle(),
+                    'position' => $editor->positionLabel($editor->position()),
+                ]))
             ->modalSubmitActionLabel(__('tipi-filament-translations::editor.actions.delete'))
             ->authorize(fn (): bool => $editor->canDelete($code))
             ->visible(fn (): bool => $panel->getProgress()->hasContent())
@@ -150,6 +185,78 @@ final class LocalePanel extends Component
             ->iconButton();
     }
 
+    /**
+     * Fill the fields from another locale, or another position: unsaved,
+     * to review.
+     */
+    private function copyAction(): Action
+    {
+        $editor = $this->editor;
+        $code = $this->locale->code;
+        $panel = $this;
+
+        $fields = [
+            Select::make('from')
+                ->label(__('tipi-filament-translations::editor.copy.from'))
+                ->options(fn (): array => [
+                    ...$editor->referenceOptions($code)
+                        ->map(fn (Locale $locale): string => $locale->code === $editor->sourceLocale()->code
+                            ? __('tipi-filament-translations::editor.reference.source', ['locale' => $locale->name])
+                            : $locale->name)
+                        ->all(),
+                    // From another position: Russia like the EU.
+                    ...($editor->dimensions() === [] ? [] : [$code => __('tipi-filament-translations::editor.copy.same', ['locale' => $this->locale->name])]),
+                ])
+                ->required()
+                ->selectablePlaceholder(false),
+        ];
+
+        foreach ($editor->dimensions() as $dimension => $label) {
+            $fields[] = Select::make('position.'.$dimension)
+                ->label($label)
+                ->options(fn (): array => $editor->dimensionValues($dimension))
+                ->required()
+                ->selectablePlaceholder(false);
+        }
+
+        $fields[] = Radio::make('fill')
+            ->label(__('tipi-filament-translations::editor.copy.fill'))
+            ->options([
+                'empty' => __('tipi-filament-translations::editor.copy.fill_empty'),
+                'all' => __('tipi-filament-translations::editor.copy.fill_all'),
+            ])
+            ->required();
+
+        return Action::make('copyFrom')
+            ->label(__('tipi-filament-translations::editor.copy.label'))
+            ->icon(Heroicon::OutlinedDocumentDuplicate)
+            ->authorize(fn (): bool => $editor->canTranslate($code))
+            ->visible(fn (): bool => $panel->hasSegments())
+            ->modalHeading(fn (): string => __('tipi-filament-translations::editor.copy.heading', ['locale' => $this->locale->name]))
+            ->modalDescription(__('tipi-filament-translations::editor.copy.description'))
+            ->modalWidth('md')
+            ->modalSubmitActionLabel(__('tipi-filament-translations::editor.copy.submit'))
+            ->fillForm(fn (): array => [
+                'from' => $editor->defaultReference($code),
+                'position' => $editor->position(),
+                'fill' => 'empty',
+            ])
+            ->schema($fields)
+            ->action(function (array $data) use ($editor, $code, $panel): void {
+                $copied = $editor->copyFrom(
+                    $panel->getRootContainer(),
+                    $code,
+                    (string) ($data['from'] ?? ''),
+                    is_array($data['position'] ?? null) ? array_map(strval(...), $data['position']) : null,
+                    overwrite: ($data['fill'] ?? 'empty') === 'all',
+                );
+
+                $copied === 0
+                    ? Notification::make()->warning()->title(__('tipi-filament-translations::editor.copy.nothing'))->send()
+                    : $this->notify(trans_choice('tipi-filament-translations::editor.copy.copied', $copied, ['count' => $copied]));
+            });
+    }
+
     private function notify(string $title): void
     {
         Notification::make()->success()->title($title)->send();
@@ -158,6 +265,14 @@ final class LocalePanel extends Component
     public function getLocale(): Locale
     {
         return $this->locale;
+    }
+
+    /**
+     * The position edited, for people, when attributes vary by it.
+     */
+    public function getPositionLabel(): ?string
+    {
+        return $this->editor->dimensions() === [] ? null : $this->editor->positionLabel($this->editor->position());
     }
 
     public function getProgress(): LocaleProgress

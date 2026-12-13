@@ -46,6 +46,10 @@
 
             <span class="fi-tipi-tr-heading-locale" lang="{{ $locale->code }}">{{ $locale->name }}</span>
 
+            @if (($position = $getPositionLabel()) !== null)
+                <x-filament::badge size="sm" color="gray" class="fi-tipi-tr-heading-position">{{ $position }}</x-filament::badge>
+            @endif
+
             @if ($locale->nativeName !== $locale->name)
                 <span class="fi-tipi-tr-muted" lang="{{ $locale->code }}" dir="{{ $locale->textDirection->value }}">{{ $locale->nativeName }}</span>
             @endif

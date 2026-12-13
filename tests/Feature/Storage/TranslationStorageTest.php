@@ -107,12 +107,12 @@ describe('custom translation models, tables and connection', function (): void {
             // A partial document is a draft in the custom states table.
             ->and($estate->getTranslation('description', 'ka'))->toBeNull()
             ->and($estate->getTranslationDraft('description', 'ka'))->toBe('<p>ძველი.</p><p></p>')
-            ->and(DB::connection('secondary')->table('content_translations')->where('locale_code', 'ka')->count())->toBe(1)
+            ->and(DB::connection('secondary')->table('content_translations')->where('coordinate', 'locale:ka')->count())->toBe(1)
             ->and(DB::connection('secondary')->table('content_translation_states')->whereNotNull('drafts')->count())->toBe(1)
             // Only the configured tables exist: nothing assumes the defaults.
-            ->and(Schema::connection('testing')->hasTable('translations'))->toBeFalse()
+            ->and(Schema::connection('testing')->hasTable('dimensional_values'))->toBeFalse()
             ->and(Schema::connection('testing')->hasTable('translation_states'))->toBeFalse()
-            ->and(Schema::connection('secondary')->hasTable('translations'))->toBeFalse();
+            ->and(Schema::connection('secondary')->hasTable('dimensional_values'))->toBeFalse();
     });
 
     it('reports and filters progress from the configured tables', function (): void {

@@ -19,8 +19,11 @@ use Filament\Support\Icons\Heroicon;
 use Illuminate\Contracts\Support\Htmlable;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Js;
+use Livewire\Attributes\Locked;
 use Livewire\Attributes\Url;
 use LogicException;
+use Tipi\ContentDimensions\DimensionRegistry;
+use Tipi\Translations\Attributes\Translatable as TranslatableAttribute;
 use Tipi\Translations\Contracts\TranslatableModel;
 use Tipi\Translations\Exceptions\TranslationLockException;
 use Tipi\Translations\Filament\Actions\TranslateAction;
@@ -41,7 +44,9 @@ use Tipi\Translations\Filament\Support\Introspection;
  *     'translations' => TranslateWine::route('/{record}/translations'),
  *
  * The edited and reference locales are in the query string (?locale=ka&reference=de),
- * so links, reloads and browser history open the same editor.
+ * so links, reloads and browser history open the same editor. So is the
+ * position, for attributes that vary by other dimensions too, each
+ * dimension by its key, default values left out (?locale=ka&market=russia).
  */
 abstract class TranslateRecord extends Page
 {
@@ -61,15 +66,46 @@ abstract class TranslateRecord extends Page
 
     public ?string $previousUrl = null;
 
+    /**
+     * The position edited, dimension => value (see RecordEditor::position()).
+     *
+     * @var array<string, string>
+     */
+    #[Locked]
+    public array $position = [];
+
     protected ?RecordEditor $recordEditor = null;
 
     public function mount(int|string $record): void
     {
         $this->record = $this->resolveRecord($record);
+        $this->position = $this->requestedPosition();
+        $this->position = $this->getRecordEditor()->position();
 
         $this->fillForm();
 
         $this->previousUrl = url()->previous();
+    }
+
+    /**
+     * The values of the query string named after dimensions other than the
+     * locale.
+     *
+     * @return array<string, string>
+     */
+    protected function requestedPosition(): array
+    {
+        $position = [];
+
+        foreach (app(DimensionRegistry::class)->keys() as $key) {
+            $value = request()->query($key);
+
+            if ($key !== TranslatableAttribute::DIMENSION && is_string($value) && $value !== '') {
+                $position[$key] = $value;
+            }
+        }
+
+        return $position;
     }
 
     public static function canAccess(array $parameters = []): bool
@@ -98,7 +134,8 @@ abstract class TranslateRecord extends Page
                 throw new LogicException("The resource [{$resource}] must use the [".Translatable::class.'] concern.');
             }
 
-            $this->recordEditor = new RecordEditor($resource::getTranslationEditor(), $record);
+            $this->recordEditor = (new RecordEditor($resource::getTranslationEditor(), $record, $this->position))
+                ->switchPositionUsing(fn (Schema $root, array $position, bool $save) => $this->switchPosition($position, $save));
         }
 
         return $this->recordEditor;
@@ -146,6 +183,65 @@ abstract class TranslateRecord extends Page
 
     public function save(): void
     {
+        $this->saveTranslations();
+    }
+
+    /**
+     * Open the editor at another position, having saved or discarded the
+     * unsaved changes: navigates to its URL.
+     *
+     * @param  array<string, string>  $position
+     */
+    public function switchPosition(array $position, bool $save): void
+    {
+        if ($save && ! $this->saveTranslations()) {
+            return;
+        }
+
+        if (! $save) {
+            // Discarded: nothing is left to warn about when leaving.
+            $this->fillForm();
+        }
+
+        $editor = $this->getRecordEditor();
+        $url = static::getUrl(array_filter([
+            'record' => $this->getRecord(),
+            'locale' => $this->activeLocale,
+            'reference' => $this->referenceLocale,
+            ...array_diff_assoc($position, $editor->defaultPosition()),
+        ]));
+
+        $this->redirect($url, navigate: FilamentView::hasSpaMode($url));
+    }
+
+    /**
+     * Save, then open the next locale that still needs work.
+     */
+    public function saveAndNext(): void
+    {
+        if (! $this->saveTranslations()) {
+            return;
+        }
+
+        $editor = $this->getRecordEditor();
+        $next = $editor->nextLocale($this->data[RecordEditor::LOCALE] ?? null);
+
+        if ($next === null) {
+            TranslateAction::sendAllDoneNotification();
+
+            return;
+        }
+
+        $editor->openLocale($this->form, $next);
+
+        $this->syncEditorState();
+    }
+
+    /**
+     * @return bool whether the translations were saved
+     */
+    protected function saveTranslations(): bool
+    {
         $editor = $this->getRecordEditor();
 
         // Validates the changed locales.
@@ -156,20 +252,22 @@ abstract class TranslateRecord extends Page
         } catch (TranslationConflictException $exception) {
             TranslateAction::sendConflictNotification($editor, $exception);
 
-            return;
+            return false;
         } catch (ModelNotFoundException) {
             TranslateAction::sendDeletedNotification();
 
-            return;
+            return false;
         } catch (TranslationLockException $exception) {
             TranslateAction::sendLockedNotification($exception);
 
-            return;
+            return false;
         }
 
         $this->syncEditorState();
 
         $this->getSavedNotification($changed)?->send();
+
+        return true;
     }
 
     protected function getSavedNotification(array $changed): ?Notification
@@ -224,6 +322,12 @@ abstract class TranslateRecord extends Page
                 // Only changed locales are validated, on the server.
                 ->extraAttributes(['formnovalidate' => true])
                 ->keyBindings(['mod+s']),
+            Action::make('saveAndNext')
+                ->label(__('tipi-filament-translations::editor.action.save_next'))
+                ->color('gray')
+                ->visible(fn (): bool => $this->getRecordEditor()->locales()->count() > 1)
+                ->action(fn () => $this->saveAndNext())
+                ->keyBindings(['mod+shift+s']),
             Action::make('cancel')
                 ->label(__('tipi-filament-translations::editor.page.back'))
                 ->color('gray')

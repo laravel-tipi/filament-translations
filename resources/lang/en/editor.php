@@ -7,6 +7,7 @@ return [
         'label' => 'Translate',
         'heading' => 'Translate :record',
         'save' => 'Save translations',
+        'save_next' => 'Save and next',
     ],
 
     'page' => [
@@ -24,9 +25,25 @@ return [
         'label' => 'Languages',
         'select_label' => 'Language',
         'errors' => 'Errors',
+        'unsaved' => 'Unsaved changes',
+        'search' => 'Search languages…',
+        'no_results' => 'No language matches.',
+        'needs_work' => 'Needs work',
+        'done' => 'Done',
     ],
 
     'empty' => 'There is no language to translate into.',
+
+    'position' => [
+        'no_values' => 'Only this value can be edited here: the dimension doesn’t list its values.',
+        'unsaved' => 'You have unsaved changes. Save them before switching to :position?',
+        'save' => 'Save and switch',
+        'discard' => 'Discard and switch',
+        'cancel' => 'Cancel',
+        'shared' => 'Same in every :dimensions',
+        'and' => ' and ',
+        'shared_description' => 'These fields don’t vary here: changes apply everywhere.',
+    ],
 
     'panel' => [
         'source' => 'Source',
@@ -59,6 +76,11 @@ return [
         'readers_fallback' => 'Readers see :locale meanwhile.',
         'readers_nothing' => 'Readers see nothing meanwhile.',
         'stale' => '{1} 1 text was translated from a source text that changed since.|[2,*] :count texts were translated from source texts that changed since.',
+        'inherited' => 'Not translated for :here: readers get the :position translation.',
+        'inherited_stale' => '{1} 1 of its texts was translated from a source text that differs in :here: override it to translate it.|[2,*] :count of its texts were translated from source texts that differ in :here: override them to translate them.',
+        'override' => 'Override for :here',
+        'overridden' => 'Translated for :here.',
+        'reset' => 'Reset to inherited',
     ],
 
     'unsupported' => [
@@ -95,9 +117,25 @@ return [
         'conflict_source' => 'The source text changed while you were editing. Check your translation against it.',
         'use_theirs' => 'Use their text',
         'outdated' => 'Outdated',
+        'inherited' => 'Inherited',
+        'inherited_outdated' => 'Inherited · outdated',
         'stale' => 'The source text changed since this was translated. Update the translation, or confirm it is still correct.',
         'still_correct' => 'Still correct',
         'reviewed' => 'Confirmed as still correct: saved with the next save.',
+    ],
+
+    'copy' => [
+        'label' => 'Copy from…',
+        'heading' => 'Fill :locale from another language or market',
+        'description' => 'The texts are put in the fields as unsaved changes: review them, then save.',
+        'from' => 'Language',
+        'same' => ':locale (this language)',
+        'fill' => 'Fill',
+        'fill_empty' => 'Empty fields only',
+        'fill_all' => 'All fields, replacing what is there',
+        'submit' => 'Copy',
+        'copied' => '{1} 1 text copied: review it, then save.|[2,*] :count texts copied: review them, then save.',
+        'nothing' => 'Nothing to copy',
     ],
 
     'status' => [
@@ -116,6 +154,7 @@ return [
         'drafts' => 'Unpublished drafts: :drafted of :total texts translated.',
         'unsupported' => 'Some content can’t be translated here.',
         'inactive' => 'Inactive language.',
+        'inherited' => '{1} 1 of them is inherited.|[2,*] :count of them are inherited.',
     ],
 
     'actions' => [
@@ -127,11 +166,13 @@ return [
         'delete' => 'Delete translation',
         'delete_heading' => 'Delete the :locale translation?',
         'delete_description' => 'Every :locale value of :record will be removed. Readers will see the fallback language instead.',
+        'delete_position_description' => 'The :locale values of :record for :position will be removed. Readers there will get what they inherit instead.',
     ],
 
     'notifications' => [
         'saved' => 'Translations saved',
         'unchanged' => 'No changes to save',
+        'all_done' => 'Every other language is done.',
         'conflict_title' => 'Not saved: the content changed meanwhile',
         'conflict_body' => 'Your texts are still in the form, with what changed marked. Review them, then save again. :conflicts',
         'conflict_changed' => ':locale › :field: someone else saved it',

@@ -34,6 +34,7 @@ class WineResource extends Resource
 - [Choosing an editor](#choosing-an-editor): presentation, layout, navigation, the four combinations
 - [Panel defaults and overrides](#panel-defaults-and-overrides)
 - [Locales and contexts](#locales-and-contexts)
+- [Markets and other dimensions](#markets-and-other-dimensions): positions, inherited values, copying
 - [Status and completeness](#status-and-completeness): what counts, editor, table column, filter, translation states
 - [Saving](#saving): the editing contract
 - [Concurrent editing](#concurrent-editing): merges, conflicts, guarantees
@@ -47,7 +48,7 @@ class WineResource extends Resource
 ## Requirements
 
 - PHP 8.5+, Laravel 13, Filament 5.10+
-- `laravel-tipi/translations` 0.4+ and `laravel-tipi/localization` 0.3+
+- `laravel-tipi/translations` 0.6.1+ and `laravel-tipi/content-dimensions` 0.3+ (Translations is built on it), and `laravel-tipi/localization` 0.3+
 - `HasTranslationStates` on models whose translation form has fields with several texts (Markdown, rich text, repeaters, builders): it holds drafts and source fingerprints
 - MySQL 8.4, PostgreSQL 15+ or SQLite 3.37+, as Translations and Localization support
 - `ext-dom` (PHP's HTML5 parser) and `league/commonmark` 2.7+, which Laravel already requires
@@ -61,11 +62,13 @@ php artisan filament:assets
 
 The service provider is discovered automatically. The plugin is optional: register it only to set [panel defaults](#panel-defaults-and-overrides).
 
-The package has no configuration file, publishes no migrations and declares no tables. Translations and Localization own theirs: create them as their READMEs describe, with [DB Schema](https://github.com/laravel-tipi/db-schema). Translation states (and shared storage) are opt-in in Translations 0.4:
+The package has no configuration file, publishes no migrations and declares no tables. Translations, content-dimensions and Localization own theirs: create them as their READMEs describe, with [DB Schema](https://github.com/laravel-tipi/db-schema). Translation states and the shared table are opt-in:
 
 ```php
 // config/tipi/translations.php
 'states' => ['register_schema' => true],   // HasTranslationStates: drafts, sources, outdated marks, statuses
+
+// config/tipi/content-dimensions.php
 'shared' => ['register_schema' => true],   // HasSharedTableTranslations only
 ```
 
@@ -309,6 +312,8 @@ Presentation and layout are independent. Every combination uses the same form, l
 
 Tabs and select are two navigations of the same layout. The comparison layout switches its **target** locale with tabs up to five locales and a select above; force one with `comparison(LocaleNavigation::Select)`.
 
+**Switching locales.** The select is searchable, by name, native name and code, and lists the locales that need work first (missing, incomplete or outdated), then the others. Tabs and select mark locales with unsaved changes with a dot. <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Alt</kbd> + <kbd>↓</kbd>/<kbd>↑</kbd> moves to the next or previous locale. **Save and next** (<kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd>) saves, then opens the next locale that needs work; when none does, the editor stays and says so.
+
 ### The four combinations
 
 ```php
@@ -412,6 +417,31 @@ Five locales are in play and kept apart: the global default, the context's defau
 Locales are shown with their names, native names and text direction. Inputs get `lang` and `dir` (`dir="rtl"` for Arabic), so right-to-left content is edited right-to-left while labels keep the interface's direction.
 
 Filament Localization isn't required. When you use it, its panel context drives the interface; this package's context setting drives content.
+
+## Markets and other dimensions
+
+A translatable attribute may vary by other dimensions than the locale: a bottle label by locale and market, say ([Translations' other dimensions](https://github.com/laravel-tipi/translations#other-dimensions)). The editor then edits at one **position**, a value of each of those dimensions, chosen with a picker above the locales:
+
+```
+Market [ Russia ▾ ]
+[ Georgian · 12/20 ▾ ]   Show beside [ English (source) ▾ ]
+```
+
+- **Values**: each dimension's own list (content-dimensions' `ListsValues`; its `label()` names the picker), or the editor's: `->dimensionValues('market', fn (Wine $wine): array => [...])`, value => label, per record with a closure. A dimension without a list is edited at its default value only, and the editor says so.
+- **Where it opens**: each dimension's root value, the one its values fall back to last (the default market), unless `->defaultPosition(['market' => 'eu'])` says otherwise. `TranslateAction::make()->position(['market' => 'russia'])` opens it elsewhere. The page keeps the position in its URL, each dimension by its key, default values left out: `?locale=ka&market=russia`.
+- **Switching** reloads the editor at the new position: the page opens its URL, a modal opens again. With unsaved changes, the editor first asks whether to save them, discard them or stay.
+- **The source** is the source locale at the position, falling back across the other dimensions, never to another language: Russia's English label, else the default market's.
+- **Fields show what is stored at the position.** An empty field inherits what readers get from another position of the same language: the editor says where from (*Not translated for Russia: readers get the Default translation*), shows the inherited text as the field's placeholder, and **Override for Russia** fills the fields with it to edit. A field translated for the position can be **reset to inherited**: clearing it and saving gives readers the inherited text again. Documents (Markdown, rich text) are stored whole at a position, so overriding fills all their texts.
+- **Progress** counts what readers at the position get: inherited texts count as translated when they were translated from the source text the position shows, and as outdated otherwise (the English label differs in Russia, but the Georgian one is inherited from the default market's).
+- **The same everywhere**: away from the default position, the fields that vary by the locale alone are set apart, collapsed, as *Same in every market*. They stay editable, and changes apply everywhere.
+- **Drafts, sources and partial publishing** are per position (Translations 0.6). Workflow statuses and the *outdated* mark are per locale, so they show at every position.
+- **Deleting** a translation away from the default position removes the locale's values for that position only: readers there get what they inherit.
+- **Authorization**: `translate` and `deleteTranslation` also receive the position as a coordinate (see [Authorization](#authorization)). Positions where the user can translate no locale aren't offered.
+- **Tables**: the translations column and the status filter report the default position.
+
+### Copying
+
+Each row's **Copy** button puts the reference text in the field. **Copy from…** in a locale's actions fills the whole locale, from another language, from the same language at another position (Russia like the EU), or both: from what readers there get. It fills empty fields only, or all of them. Copied texts are unsaved changes to review; saving records them as translated from the source shown, as typing them would.
 
 ## Status and completeness
 
@@ -547,6 +577,15 @@ class WinePolicy
 
 Without `translate`, translating requires the resource's edit permission (`canEdit()`, usually `update`).
 
+When attributes vary by other dimensions too ([Markets and other dimensions](#markets-and-other-dimensions)), both abilities also receive the position, as a content-dimensions `Coordinate`, so translators can be limited to markets. Policies that don't declare it keep working:
+
+```php
+public function translate(User $user, Wine $wine, string $locale, ?Coordinate $position = null): bool
+{
+    return ($position?->values()['market'] ?? null) !== 'russia' || $user->managesRussia();
+}
+```
+
 - Editors only see, open and save the locales they may translate. Users who may translate none don't see `TranslateAction`, and the page returns 403.
 - Every request is reauthorized on the server: changing Livewire state, locale codes or action arguments can't load, save, delete or change states of other locales; a forged locale fails the whole save with 403.
 - Records are resolved through the resource's query, as Filament does, so tenancy and query scopes apply to the page and to table actions.
@@ -583,6 +622,7 @@ Use `->resource(OtherResource::class)` when a page's records belong to another t
 
 ```php
 TranslateAction::make()->locale('ka');
+TranslateAction::make()->locale('ka')->position(['market' => 'russia']);
 ```
 
 ### Customizing the page
@@ -631,7 +671,7 @@ vendor/bin/testbench workbench:build && vendor/bin/testbench serve
 
 `compose.yaml` starts MySQL 8.4 (port 33081), PostgreSQL 15 (54335) and PostgreSQL 18 (54338), each with a `tipi_filament_translations` database and the `tipi_filament_translations_secondary` database of the `secondary` connection. `test:sqlite337` runs the suite in a Docker image whose PHP is linked against SQLite 3.37.2 (`tests/Support/sqlite337`). For other servers, set `FILAMENT_TRANSLATIONS_TEST_DB` (`sqlite`, `mysql` or `pgsql`) and `FILAMENT_TRANSLATIONS_TEST_DB_HOST`, `_PORT`, `_DATABASE`, `_USERNAME` and `_PASSWORD`; any other engine name is an error, and a test checks that the server reached is the one named, at a supported version.
 
-Every test starts from tables created the way an application creates them: migrations that DB Schema generates (`schema:generate`) from Localization's and Translations' schemas (shared table and translation states enabled) and the fixture schemas (`tests/Fixtures/Schemas`), then `migrate`. The suite covers every combination of Localization's storage drivers, custom Localization and Translations models with their own tables on a second connection, a model without translation states, several panels, and a real application with `config:cache` and `route:cache`. Nothing is skipped (`--fail-on-skipped`).
+Every test starts from tables created the way an application creates them: migrations that DB Schema generates (`schema:generate`) from Localization's, content-dimensions' and Translations' schemas (shared table and translation states enabled) and the fixture schemas (`tests/Fixtures/Schemas`), then `migrate`. The suite covers every combination of Localization's storage drivers, custom Localization and Translations models with their own tables on a second connection, a model without translation states, several panels, and a real application with `config:cache` and `route:cache`. Nothing is skipped (`--fail-on-skipped`).
 
 The workbench serves the test fixtures as an app: sign in at `/admin/login` as `editor@example.com` / `password`.
 

@@ -180,7 +180,7 @@ it('decides from what is stored when saving, not from what it loaded', function 
         }
 
         $done = true;
-        DB::table('wine_translations')->insert(['wine_id' => $wine->getKey(), 'locale_code' => 'ka', 'name' => 'საფერავი']);
+        DB::table('wine_translations')->insert(['wine_id' => $wine->getKey(), 'coordinate' => 'locale:ka', 'name' => 'საფერავი']);
     });
 
     try {
@@ -214,7 +214,7 @@ it('tells when the record was deleted meanwhile', function (): void {
 
     expect(Wine::query()->count())->toBe(0)
         // Nothing was written for it (the raw delete skipped the cascade).
-        ->and(WineTranslation::query()->where('locale_code', 'ka')->count())->toBe(0);
+        ->and(WineTranslation::query()->where('coordinate', 'locale:ka')->count())->toBe(0);
 });
 
 it('writes nothing when the transaction fails', function (): void {

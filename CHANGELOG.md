@@ -1,8 +1,33 @@
 # Changelog
 
-## 0.4.0
+## 0.6.0 (unreleased)
 
-The version follows Translations 0.4, which it requires; there is no 0.3.0 of this package. Requires Translations 0.4 and Localization 0.3, whose tables are declared with [laravel-tipi/db-schema](https://github.com/laravel-tipi/db-schema) instead of published migrations. This package still has no configuration, migrations or tables of its own. See "Upgrading from 0.2" below.
+The version follows Translations 0.6, which it requires; there is no 0.4.0 or 0.5.0 of this package, and it follows 0.3.0. Translations is built on [laravel-tipi/content-dimensions](https://github.com/laravel-tipi/content-dimensions) since 0.5: the editor edits through Translations' public API, and edits attributes that vary by other dimensions than the locale (a market) too. See "Upgrading from 0.3" below.
+
+### Added
+- **Markets and other dimensions**: for attributes that vary by other dimensions too, the editor edits at a position chosen with a picker per dimension (values from content-dimensions' `ListsValues`, or `TranslationEditor::dimensionValues()`), opening at each dimension's root value or `TranslationEditor::defaultPosition()`, or `TranslateAction::position()`. The page keeps the position in its URL (`?locale=ka&market=russia`). Switching reloads the editor, after asking what to do with unsaved changes (save, discard or stay). The source falls back across the other dimensions, never to another language; empty fields show what they inherit from another position, with **Override** and **Reset to inherited**; progress counts inherited texts as translated when they were translated from the source the position shows, and as outdated otherwise. Away from the default position, fields that vary by the locale alone are set apart as *Same in every market*, and deleting a translation removes the position's values only. Drafts, sources and partial publishing are per position. See "Markets and other dimensions" in the README.
+- `translate` and `deleteTranslation` abilities receive the position as a fourth argument (a content-dimensions `Coordinate`) when attributes vary by other dimensions; existing policies keep working.
+- A searchable locale select, in place of the native select: by name, native name and code, with the locales that need work first.
+- Unsaved-changes dots on locale tabs and in the select.
+- Keyboard shortcuts for the next and previous locale (<kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Alt</kbd> + <kbd>↓</kbd>/<kbd>↑</kbd>).
+- **Save and next** on the page and in modals (<kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>Shift</kbd> + <kbd>S</kbd>): saves, then opens the next locale that needs work.
+- **Copy from…** in a locale's actions: fills its fields from another locale, or another position, as unsaved changes, empty fields only or all.
+- `LocaleProgress::$inherited`.
+
+### Changed
+- Requires `laravel-tipi/translations` ^0.6.1 and `laravel-tipi/content-dimensions` ^0.3.0 (before: Translations ^0.4.0).
+- `LocaleNavigation::Select` is the searchable select.
+- Tests: the shared table is content-dimensions' (`tipi.content-dimensions.shared`), the fixture translation table has a `coordinate` column, and a market dimension (`tests/Fixtures/Dimensions/MarketDimension`) with a `Bottle` model and resource whose label and story vary by locale and market.
+
+### Upgrading from 0.3
+1. Upgrade Translations to 0.6 as its changelog describes (from 0.4: "Upgrading from 0.4" of its 0.5.0 entry): the shared table moves to content-dimensions' configuration, translation tables rename `locale_code` to `coordinate`, the `translations` relation becomes `dimensionalValues`, and `php artisan translations:upgrade` converts stored translations.
+2. Nothing changes in this package's configuration, resources or tables.
+3. If you published this package's views, publish them again: the locale navigation, panels, attribute groups and segment rows changed, and the dimension bar is new.
+4. Policies may add the position parameter (`?Coordinate $position = null`) to `translate` and `deleteTranslation`; nothing requires it.
+
+## 0.3.0
+
+Requires Translations 0.4 and Localization 0.3, whose tables are declared with [laravel-tipi/db-schema](https://github.com/laravel-tipi/db-schema) instead of published migrations. This package still has no configuration, migrations or tables of its own. See "Upgrading from 0.2" below.
 
 ### Added
 - Partial publishing, opt-in: `TranslationEditor::partialPublishing(bool|Closure $condition = true)`, per record and attribute with a closure (`hasPartialPublishing()` reads it). A save publishes each translated plain text of an attribute it changes, at any depth, over what is published; documents (Markdown, rich text) are published once complete. Texts a save doesn't publish or clear are kept with their fingerprints; outdated texts readers don't see yet stay in the draft, which is kept only while some of the work isn't published. When the published translation has texts the source holds in another structure, the attribute is published only once complete. Off by default: nothing changes without it.

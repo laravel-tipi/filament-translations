@@ -79,6 +79,16 @@ final class TranslationEditor
     private bool|Closure $partialPublishing = false;
 
     /**
+     * @var array<string, array<string, string>|Closure>
+     */
+    private array $dimensionValues = [];
+
+    /**
+     * @var array<string, string>|Closure|null
+     */
+    private array|Closure|null $defaultPosition = null;
+
+    /**
      * A new editor with the current panel's defaults applied.
      */
     public static function make(): self
@@ -313,6 +323,37 @@ final class TranslationEditor
         return $this;
     }
 
+    /**
+     * The values of a dimension other than the locale that editors may
+     * edit at, value => label, in place of the dimension's own list
+     * (content-dimensions' ListsValues). A closure can choose per record:
+     * the markets a wine is sold in, say.
+     *
+     *     $editor->dimensionValues('market', fn (Wine $wine): array => $wine->markets->pluck('name', 'code')->all());
+     *
+     * @param  array<string, string>|Closure(Model): array<string, string>  $values
+     */
+    public function dimensionValues(string $dimension, array|Closure $values): self
+    {
+        $this->dimensionValues[$dimension] = $values;
+
+        return $this;
+    }
+
+    /**
+     * Where the editor opens, for attributes that vary by dimensions other
+     * than the locale: dimension => value. By default each dimension's
+     * root value, the one its current value falls back to last.
+     *
+     * @param  array<string, string>|Closure(Model): array<string, string>|null  $position
+     */
+    public function defaultPosition(array|Closure|null $position): self
+    {
+        $this->defaultPosition = $position;
+
+        return $this;
+    }
+
     public function getPresentation(): EditorPresentation
     {
         return $this->presentation;
@@ -400,6 +441,32 @@ final class TranslationEditor
         return $this->partialPublishing instanceof Closure
             ? (bool) ($this->partialPublishing)($record, $attribute)
             : $this->partialPublishing;
+    }
+
+    /**
+     * The configured values of a dimension, or null to use its own list.
+     *
+     * @return array<string, string>|null
+     */
+    public function getDimensionValues(string $dimension, Model $record): ?array
+    {
+        $values = $this->dimensionValues[$dimension] ?? null;
+
+        if ($values instanceof Closure) {
+            $values = $values($record);
+        }
+
+        return $values === null ? null : array_map(strval(...), $values);
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function getDefaultPosition(Model $record): array
+    {
+        $position = $this->defaultPosition instanceof Closure ? ($this->defaultPosition)($record) : $this->defaultPosition;
+
+        return array_map(strval(...), $position ?? []);
     }
 
     /**

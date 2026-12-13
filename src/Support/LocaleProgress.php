@@ -24,6 +24,7 @@ final readonly class LocaleProgress
      * @param  int  $stale  published segments whose source text changed since
      * @param  list<string>  $drafts  attributes with unpublished drafts
      * @param  list<string>  $unsupported  attributes whose source can't be translated as text
+     * @param  int  $inherited  of the translated segments, those inherited from another position (a market)
      */
     public function __construct(
         public Locale $locale,
@@ -37,6 +38,7 @@ final readonly class LocaleProgress
         public array $unsupported = [],
         public ?CarbonInterface $outdatedSince = null,
         public BackedEnum|string|null $workflowStatus = null,
+        public int $inherited = 0,
     ) {}
 
     public function status(): TranslationStatus
@@ -108,6 +110,10 @@ final readonly class LocaleProgress
                 'translated' => $this->translated,
                 'total' => $this->total,
             ]);
+
+        if ($this->inherited > 0) {
+            $summary .= ' '.trans_choice('tipi-filament-translations::editor.progress.inherited', $this->inherited, ['count' => $this->inherited]);
+        }
 
         if ($this->stale > 0) {
             $summary .= ' '.trans_choice('tipi-filament-translations::editor.progress.stale', $this->stale, ['count' => $this->stale]);

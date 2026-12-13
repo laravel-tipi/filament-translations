@@ -97,6 +97,10 @@
                 <x-filament::badge size="sm" color="success" :icon="Heroicon::CheckCircle">
                     {{ __('tipi-filament-translations::editor.row.translated') }}
                 </x-filament::badge>
+            @elseif ($getInheritedText() !== null)
+                <x-filament::badge size="sm" :color="$isInheritedStale() ? 'warning' : 'info'" :icon="$isInheritedStale() ? Heroicon::Clock : Heroicon::ArrowDownLeft">
+                    {{ $isInheritedStale() ? __('tipi-filament-translations::editor.row.inherited_outdated') : __('tipi-filament-translations::editor.row.inherited') }}
+                </x-filament::badge>
             @else
                 <x-filament::badge size="sm" color="gray" :icon="Heroicon::MinusCircle">
                     {{ __('tipi-filament-translations::editor.row.missing') }}

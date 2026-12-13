@@ -19,6 +19,7 @@ use Illuminate\Support\Facades\File;
 use Livewire\LivewireServiceProvider;
 use RyanChandler\BladeCaptureDirective\BladeCaptureDirectiveServiceProvider;
 use Symfony\Component\Process\Process;
+use Tipi\ContentDimensions\ContentDimensionsServiceProvider;
 use Tipi\DbSchema\DbSchemaServiceProvider;
 use Tipi\Localization\Config\LocalizationConfig;
 use Tipi\Localization\LocaleContexts;
@@ -36,7 +37,7 @@ use Tipi\Translations\TranslationsServiceProvider;
 
 /**
  * A minimal Laravel application in a temporary directory, with Filament,
- * DB Schema, Localization, Translations and this package, and two panels
+ * DB Schema, Localization, content-dimensions, Translations and this package, and two panels
  * of the test fixtures ("admin" and "partners"). It runs in separate
  * processes: "php artisan" (so config:cache and route:cache are real) and
  * a probe that handles one HTTP request and reports what it loaded and
@@ -60,6 +61,7 @@ final class TemporaryApplication
         LivewireServiceProvider::class,
         DbSchemaServiceProvider::class,
         LocalizationServiceProvider::class,
+        ContentDimensionsServiceProvider::class,
         TranslationsServiceProvider::class,
         FilamentTranslationsServiceProvider::class,
         FixturesServiceProvider::class,
@@ -208,8 +210,10 @@ final class TemporaryApplication
                 ],
             ],
         ], true).";\n");
-        $app->put('config/tipi/translations.php', '<?php return '.var_export([
+        $app->put('config/tipi/content-dimensions.php', '<?php return '.var_export([
             'shared' => ['register_schema' => true],
+        ], true).";\n");
+        $app->put('config/tipi/translations.php', '<?php return '.var_export([
             'states' => ['register_schema' => true],
         ], true).";\n");
         $app->put('config/tipi/db-schema.php', '<?php return '.var_export([

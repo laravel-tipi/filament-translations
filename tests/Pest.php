@@ -7,11 +7,13 @@ use Illuminate\Database\Eloquent\Model;
 use Livewire\Livewire;
 use Tipi\Translations\Filament\Content\Nodes\Node;
 use Tipi\Translations\Filament\Tests\Fixtures\EditorSettings;
+use Tipi\Translations\Filament\Tests\Fixtures\Models\Bottle;
 use Tipi\Translations\Filament\Tests\Fixtures\Models\Cork;
 use Tipi\Translations\Filament\Tests\Fixtures\Models\Estate;
 use Tipi\Translations\Filament\Tests\Fixtures\Models\Grape;
 use Tipi\Translations\Filament\Tests\Fixtures\Models\Region;
 use Tipi\Translations\Filament\Tests\Fixtures\Models\Wine;
+use Tipi\Translations\Filament\Tests\Fixtures\Resources\BottleResource;
 use Tipi\Translations\Filament\Tests\Fixtures\Resources\CorkResource;
 use Tipi\Translations\Filament\Tests\Fixtures\Resources\EstateResource;
 use Tipi\Translations\Filament\Tests\Fixtures\Resources\GrapeResource;
@@ -84,6 +86,7 @@ function openEditor(string $presentation, Model $record, ?string $locale = null,
         Wine::class => WineResource::class,
         Grape::class => GrapeResource::class,
         Cork::class => CorkResource::class,
+        Bottle::class => BottleResource::class,
         Estate::class => EstateResource::class,
         default => RegionResource::class,
     };
@@ -101,6 +104,23 @@ function openEditor(string $presentation, Model $record, ?string $locale = null,
 
     $livewire = Livewire::test($list)->mountAction(
         TestAction::make('translate')->table($record)->arguments(array_filter(['locale' => $locale])),
+    );
+
+    return new Editor($livewire, 'mountedActions.0.data', page: false);
+}
+
+/**
+ * Open the record's translate action in a modal at a position.
+ *
+ * @param  array<string, string>  $position
+ */
+function openModalAt(Model $record, ?string $locale, array $position): Editor
+{
+    $resource = BottleResource::class;
+    $list = $resource::getPages()['index']->getPage();
+
+    $livewire = Livewire::test($list)->mountAction(
+        TestAction::make('translate')->table($record)->arguments(array_filter(['locale' => $locale, 'position' => $position])),
     );
 
     return new Editor($livewire, 'mountedActions.0.data', page: false);

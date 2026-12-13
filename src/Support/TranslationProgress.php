@@ -28,7 +28,7 @@ final readonly class TranslationProgress
     public static function of(RecordContent $content, Collection $locales): self
     {
         $record = $content->record;
-        $stored = $record->getAllTranslations();
+        $stored = $content->at(fn (): array => $record->getAllTranslations());
         $attributes = array_flip($content->schema->attributes());
 
         $states = Introspection::usesStates($record)
@@ -49,6 +49,7 @@ final readonly class TranslationProgress
                 stale: $progress['stale'],
                 drafts: $progress['drafts'],
                 unsupported: $progress['unsupported'],
+                inherited: $progress['inherited'],
                 outdatedSince: $state?->outdated_at,
                 workflowStatus: $state?->status,
             );

@@ -20,9 +20,10 @@
         "php": "^8.5",
         "ext-dom": "*",
         "filament/filament": "^5.10",
+        "laravel-tipi/content-dimensions": "^0.3.0",
         "laravel-tipi/localization": "^0.3.0",
         "laravel-tipi/support": "^1.0.12",
-        "laravel-tipi/translations": "^0.4.0",
+        "laravel-tipi/translations": "^0.6.1",
         "league/commonmark": "^2.7",
         "spatie/laravel-package-tools": "^1.93"
     },

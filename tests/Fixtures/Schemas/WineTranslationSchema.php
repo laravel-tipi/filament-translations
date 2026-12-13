@@ -14,11 +14,11 @@ use Tipi\DbSchema\Attributes\Unique;
 use Tipi\DbSchema\Schema;
 
 /**
- * One row per wine and locale (HasTableTranslations).
+ * One row per wine and coordinate ("locale:ka"; HasTableTranslations).
  */
 #[Table('wine_translations')]
 #[Timestamps]
-#[Unique(columns: ['wine_id', 'locale_code'])]
+#[Unique(columns: ['wine_id', 'coordinate'])]
 final class WineTranslationSchema extends Schema
 {
     #[Id]
@@ -28,8 +28,8 @@ final class WineTranslationSchema extends Schema
     #[ForeignKey(on: WineSchema::class, onDelete: 'cascade')]
     public int $wine_id;
 
-    #[Column(length: 16)]
-    public string $locale_code;
+    #[Column(length: 255)]
+    public string $coordinate;
 
     #[Column(length: 255)]
     public ?string $name;

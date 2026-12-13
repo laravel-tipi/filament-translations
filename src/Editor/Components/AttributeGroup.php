@@ -112,6 +112,58 @@ final class AttributeGroup extends Component
         return array_values(array_filter($texts, is_string(...)));
     }
 
+    /**
+     * What the attribute inherits from another position, with the state
+     * paths to fill to override it: path => text.
+     *
+     * @return array{from: string, fill: array<string, string>, stale: int}|null
+     */
+    public function getInherited(): ?array
+    {
+        $inherited = $this->editor->inherited($this->locale->code, $this->attribute);
+
+        if ($inherited === null) {
+            return null;
+        }
+
+        $fill = [];
+
+        foreach ($this->segments as $segment) {
+            if (isset($inherited['texts'][$segment->path])) {
+                $fill[$this->getSegmentStatePath($segment)] = $inherited['texts'][$segment->path];
+            }
+        }
+
+        return ['from' => $inherited['from'], 'fill' => $fill, 'stale' => count($inherited['stale'])];
+    }
+
+    /**
+     * When the attribute has its own value at a position other than the
+     * default: the state paths to clear to inherit again.
+     *
+     * @return list<string>|null
+     */
+    public function getResetPaths(): ?array
+    {
+        if (! $this->editor->overrides($this->locale->code, $this->attribute)) {
+            return null;
+        }
+
+        return array_map($this->getSegmentStatePath(...), $this->segments);
+    }
+
+    public function getPositionLabel(): string
+    {
+        return $this->editor->positionLabel($this->editor->position());
+    }
+
+    private function getSegmentStatePath(Segment $segment): string
+    {
+        $root = $this->getRootContainer()->getStatePath();
+
+        return (filled($root) ? $root.'.' : '').RecordEditor::TRANSLATIONS.'.'.$this->locale->code.'.'.$segment->key();
+    }
+
     public function getFallbackLocale(): ?Locale
     {
         return $this->editor->fallbackLocale($this->attribute, $this->locale->code);
@@ -157,7 +209,7 @@ final class AttributeGroup extends Component
     {
         $locale = $this->locale->code;
 
-        if ($this->editor->record->getTranslation($this->attribute, $locale) !== null) {
+        if ($this->editor->content()->published($locale, $this->attribute) !== null) {
             $published = $this->editor->content()->alignment($locale, $this->attribute, published: true)->texts;
             $paths = array_map(fn (Segment $segment): string => $segment->path, $this->segments);
 

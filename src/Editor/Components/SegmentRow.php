@@ -60,6 +60,8 @@ final class SegmentRow extends Component
             ->hiddenLabel()
             ->rows(1)
             ->autosize()
+            // What readers get meanwhile from another position.
+            ->placeholder(fn (): ?string => ($inherited = $this->getInheritedText()) === null ? null : $this->plain($inherited))
             ->extraInputAttributes([
                 'lang' => $code,
                 'dir' => $this->locale->textDirection->value,
@@ -161,6 +163,24 @@ final class SegmentRow extends Component
         $root = $this->getRootContainer()->getStatePath();
 
         return (filled($root) ? $root.'.' : '').RecordEditor::REVIEWED.'.'.$this->locale->code.'.'.$this->segment->key();
+    }
+
+    /**
+     * The text inherited from another position, when the attribute has
+     * nothing at the position.
+     */
+    public function getInheritedText(): ?string
+    {
+        return $this->editor->inherited($this->locale->code, $this->segment->attribute)['texts'][$this->segment->path] ?? null;
+    }
+
+    /**
+     * Whether the inherited text was translated from another source text
+     * than the position's.
+     */
+    public function isInheritedStale(): bool
+    {
+        return isset($this->editor->inherited($this->locale->code, $this->segment->attribute)['stale'][$this->segment->path]);
     }
 
     public function isTranslated(): bool

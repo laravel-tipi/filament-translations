@@ -6,6 +6,9 @@ namespace Tipi\Translations\Filament\Content;
 
 use Closure;
 use Illuminate\Database\Eloquent\Model;
+use Tipi\ContentDimensions\Coordinate;
+use Tipi\ContentDimensions\Facades\Dimensions;
+use Tipi\Translations\Attributes\Translatable;
 use Tipi\Translations\Contracts\TranslatableModel;
 use Tipi\Translations\Filament\Support\Introspection;
 
@@ -23,6 +26,12 @@ use Tipi\Translations\Filament\Support\Introspection;
  * An attribute is published when its translation is complete, or, with
  * partial publishing, unit by unit: each plain text on its own, each
  * document (Markdown, rich text) once all of its texts are translated.
+ *
+ * Attributes may vary by other dimensions than the locale (a market):
+ * the content is then read at a position (see RecordEditor::position()),
+ * every read inside it. The source falls back across those dimensions,
+ * never to another locale; translations show what is stored at the
+ * position, and what they inherit from another position is told apart.
  *
  * @internal
  */
@@ -46,14 +55,58 @@ final class RecordContent
     private array $alignments = [];
 
     /**
+     * @var array<string, array<string, array{source: Coordinate, texts: array<string, string>, sources: array<string, string>}|null>> locale => attribute => inherited
+     */
+    private array $inherited = [];
+
+    /**
      * @param  (Closure(string): bool)|null  $partial  whether an attribute is published partially
+     * @param  (Closure(Closure): mixed)|null  $within  runs a read at the position
+     * @param  list<string>  $across  the dimensions other than the locale that values fall back across
      */
     public function __construct(
         public readonly Model&TranslatableModel $record,
         public readonly ContentSchema $schema,
         public readonly string $source,
         private readonly ?Closure $partial = null,
+        private readonly ?Closure $within = null,
+        public readonly array $across = [],
     ) {}
+
+    /**
+     * Run a read at the position.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $callback
+     * @return T
+     */
+    public function at(Closure $callback): mixed
+    {
+        return $this->within === null ? $callback() : ($this->within)($callback);
+    }
+
+    /**
+     * Whether the attribute varies by a dimension of the position.
+     */
+    public function variesByPosition(string $attribute): bool
+    {
+        if ($this->across === []) {
+            return false;
+        }
+
+        $model = Dimensions::model($this->record::class);
+
+        return $model->isDimensional($attribute) && array_intersect($model->dimensionsOf($attribute), $this->across) !== [];
+    }
+
+    /**
+     * The published value stored at the position.
+     */
+    public function published(string $locale, string $attribute): mixed
+    {
+        return $this->at(fn (): mixed => $this->record->getTranslation($attribute, $locale));
+    }
 
     /**
      * @return array<string, list<Segment>>
@@ -112,9 +165,112 @@ final class RecordContent
         return $this->unsupported[$attribute] ?? null;
     }
 
+    /**
+     * The source at the position: falling back across the other
+     * dimensions, never to another locale.
+     */
     public function sourceValue(string $attribute): mixed
     {
-        return $this->record->getTranslation($attribute, $this->source);
+        if (! $this->variesByPosition($attribute)) {
+            return $this->published($this->source, $attribute);
+        }
+
+        return $this->at(fn (): mixed => $this->record->getDimensionalValue($attribute, [Translatable::DIMENSION => $this->source], fallback: $this->across));
+    }
+
+    /**
+     * What readers at the position get of an attribute that has no value
+     * there, from another position of the same locale (falling back
+     * across the other dimensions): where it comes from, its texts lined
+     * up with the source, and the sources they were translated from. Null
+     * when the attribute has a value at the position, or nothing to
+     * inherit.
+     *
+     * @return array{source: Coordinate, texts: array<string, string>, sources: array<string, string>}|null
+     */
+    public function inherited(string $locale, string $attribute): ?array
+    {
+        if ($locale === $this->source || ! $this->variesByPosition($attribute) || $this->isUnsupported($attribute)) {
+            return null;
+        }
+
+        if (array_key_exists($attribute, $this->inherited[$locale] ?? [])) {
+            return $this->inherited[$locale][$attribute];
+        }
+
+        $resolved = $this->at(fn () => $this->record->resolveDimensionalValue($attribute, [Translatable::DIMENSION => $locale], fallback: $this->across));
+
+        if (! $resolved->isFallback() || $resolved->source === null) {
+            return $this->inherited[$locale][$attribute] = null;
+        }
+
+        $from = $resolved->source->without(Translatable::DIMENSION);
+        $recorded = $this->supportsDrafts()
+            ? Dimensions::within($from, fn (): mixed => $this->record->getTranslationSource($attribute, $locale))
+            : null;
+
+        return $this->inherited[$locale][$attribute] = [
+            'source' => $from,
+            'texts' => $this->schema->align($attribute, $this->sourceValue($attribute), $resolved->value)->texts,
+            // Texts without a recorded source were made from the source
+            // where they are stored, as far as anyone can tell.
+            'sources' => (is_array($recorded) ? array_filter($recorded, is_string(...)) : []) + $this->sourceHashesAt($from, $attribute),
+        ];
+    }
+
+    /**
+     * The fingerprints of the source's segments at another position: path
+     * => fingerprint.
+     *
+     * @return array<string, string>
+     */
+    private function sourceHashesAt(Coordinate $position, string $attribute): array
+    {
+        $value = Dimensions::within($position, fn (): mixed => $this->record->getDimensionalValue($attribute, [Translatable::DIMENSION => $this->source], fallback: $this->across));
+
+        try {
+            $hashes = [];
+
+            foreach ($this->schema->segments($attribute, $value) as $segment) {
+                $hashes[$segment->path] = $segment->hash();
+            }
+
+            return $hashes;
+        } catch (UnsupportedContent) {
+            return [];
+        }
+    }
+
+    /**
+     * Inherited texts (see inherited()) that were translated from the
+     * source text the position shows (without a recorded source: the
+     * source where they are stored is the same): path => text. The others were translated from another source text: see
+     * inheritedStale().
+     *
+     * @return array<string, string>
+     */
+    public function inheritedCurrent(string $locale, string $attribute): array
+    {
+        $inherited = $this->inherited($locale, $attribute);
+
+        if ($inherited === null) {
+            return [];
+        }
+
+        return array_diff_key($inherited['texts'], array_flip($this->outdated($attribute, $inherited['texts'], $inherited['sources'])));
+    }
+
+    /**
+     * Inherited texts translated from a source text other than the one
+     * the position shows: path => true.
+     *
+     * @return array<string, true>
+     */
+    public function inheritedStale(string $locale, string $attribute): array
+    {
+        $inherited = $this->inherited($locale, $attribute);
+
+        return $inherited === null ? [] : array_fill_keys($this->outdated($attribute, $inherited['texts'], $inherited['sources']), true);
     }
 
     /**
@@ -139,7 +295,7 @@ final class RecordContent
             ? new Alignment
             : $this->schema->align($attribute, $this->sourceValue($attribute), $layer === 'draft'
                 ? $this->draft($locale, $attribute)
-                : $this->record->getTranslation($attribute, $locale));
+                : $this->published($locale, $attribute));
     }
 
     public function supportsDrafts(): bool
@@ -149,7 +305,7 @@ final class RecordContent
 
     public function draft(string $locale, string $attribute): mixed
     {
-        return $this->supportsDrafts() ? $this->record->getTranslationDraft($attribute, $locale) : null;
+        return $this->supportsDrafts() ? $this->at(fn (): mixed => $this->record->getTranslationDraft($attribute, $locale)) : null;
     }
 
     /**
@@ -164,9 +320,10 @@ final class RecordContent
             return [];
         }
 
-        $sources = ! $published && $this->draft($locale, $attribute) !== null
+        $draft = ! $published && $this->draft($locale, $attribute) !== null;
+        $sources = $this->at(fn (): mixed => $draft
             ? $this->record->getTranslationDraftSource($attribute, $locale)
-            : $this->record->getTranslationSource($attribute, $locale);
+            : $this->record->getTranslationSource($attribute, $locale));
 
         return is_array($sources) ? array_filter($sources, is_string(...)) : [];
     }
@@ -428,8 +585,11 @@ final class RecordContent
     /**
      * A locale's progress. Counts describe the published translations,
      * what readers see; "drafted" counts the working copies, with drafts.
+     * Texts inherited from another position (see inherited()) count as
+     * translated ("inherited" counts them) when they were translated from
+     * the source text the position shows, and as outdated otherwise.
      *
-     * @return array{translated: int, drafted: int, total: int, review: list<string>, stale: int, drafts: list<string>, unsupported: list<string>}
+     * @return array{translated: int, drafted: int, total: int, review: list<string>, stale: int, drafts: list<string>, unsupported: list<string>, inherited: int}
      */
     public function progress(string $locale): array
     {
@@ -437,17 +597,21 @@ final class RecordContent
         $drafted = 0;
         $total = 0;
         $stale = 0;
+        $inherited = 0;
         $review = [];
         $drafts = [];
 
         foreach ($this->segments() as $attribute => $segments) {
             $paths = array_flip(array_map(fn (Segment $segment): string => $segment->path, $segments));
             $published = $this->alignment($locale, $attribute, published: true);
+            $current = array_intersect_key($this->inheritedCurrent($locale, $attribute), $paths);
+            $working = $this->alignment($locale, $attribute)->texts;
 
             $total += count($segments);
-            $translated += count(array_intersect_key($published->texts, $paths));
-            $drafted += count(array_intersect_key($this->alignment($locale, $attribute)->texts, $paths));
-            $stale += count($this->stale($locale, $attribute, published: true));
+            $translated += count(array_intersect_key($published->texts, $paths)) + count($current);
+            $inherited += count($current);
+            $drafted += count(array_intersect_key($working === [] ? $current : $working, $paths));
+            $stale += count($this->stale($locale, $attribute, published: true)) + count($this->inheritedStale($locale, $attribute));
 
             if ($published->orphans !== []) {
                 $review[] = $attribute;
@@ -462,7 +626,7 @@ final class RecordContent
         // never left out of completeness unnoticed.
         $unsupported = array_keys($this->unsupported);
 
-        return ['translated' => $translated, 'drafted' => $drafted, 'total' => $total, 'review' => $review, 'stale' => $stale, 'drafts' => $drafts, 'unsupported' => $unsupported];
+        return ['translated' => $translated, 'drafted' => $drafted, 'total' => $total, 'review' => $review, 'stale' => $stale, 'drafts' => $drafts, 'unsupported' => $unsupported, 'inherited' => $inherited];
     }
 
     public function flush(): void
@@ -470,5 +634,6 @@ final class RecordContent
         $this->segments = null;
         $this->unsupported = [];
         $this->alignments = [];
+        $this->inherited = [];
     }
 }

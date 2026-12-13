@@ -49,6 +49,11 @@ class TranslateAction extends Action
     protected string|Closure|null $translationLocale = null;
 
     /**
+     * @var array<string, string>|Closure|null
+     */
+    protected array|Closure|null $translationPosition = null;
+
+    /**
      * @var array<int, RecordEditor>
      */
     protected array $recordEditors = [];
@@ -82,12 +87,23 @@ class TranslateAction extends Action
             // The server validates only changed locales: the browser must not
             // block saving over required fields of locales opened only to look.
             ->modalSubmitAction(fn (Action $action): Action => $action->extraAttributes(['formnovalidate' => true]))
+            ->extraModalFooterActions(fn (TranslateAction $action): array => $action->requireRecordEditor()->locales()->count() > 1
+                ? [
+                    $action->makeModalSubmitAction('saveAndNext', arguments: ['next' => true])
+                        ->label(__('tipi-filament-translations::editor.action.save_next'))
+                        ->color('gray')
+                        ->extraAttributes(['formnovalidate' => true])
+                        ->keyBindings(['mod+shift+s']),
+                ]
+                : [])
             ->mountUsing(function (TranslateAction $action, ?Schema $schema, array $arguments): void {
                 $schema?->fill($action->requireRecordEditor()->initialState($action->requestedLocale($arguments)));
             })
-            ->schema(fn (TranslateAction $action): array => $action->requireRecordEditor()->components())
-            ->action(function (TranslateAction $action, Schema $schema): void {
-                $action->saveTranslations($schema);
+            ->schema(fn (TranslateAction $action): array => $action->requireRecordEditor()
+                ->switchPositionUsing(fn (Schema $root, array $position, bool $save) => $action->switchPosition($root, $position, $save))
+                ->components())
+            ->action(function (TranslateAction $action, Schema $schema, array $arguments): void {
+                $action->saveTranslations($schema, next: (bool) ($arguments['next'] ?? false));
             });
     }
 
@@ -139,6 +155,21 @@ class TranslateAction extends Action
         return $this;
     }
 
+    /**
+     * Open the editor at this position, for attributes that vary by other
+     * dimensions than the locale: dimension => value.
+     *
+     *     TranslateAction::make()->position(['market' => 'russia'])
+     *
+     * @param  array<string, string>|Closure|null  $position
+     */
+    public function position(array|Closure|null $position): static
+    {
+        $this->translationPosition = $position;
+
+        return $this;
+    }
+
     public function getEditorConfig(): TranslationEditor
     {
         $resource = $this->getTranslationResource();
@@ -168,7 +199,7 @@ class TranslateAction extends Action
             return null;
         }
 
-        return $this->recordEditors[spl_object_id($record)] ??= new RecordEditor($this->getEditorConfig(), $record);
+        return $this->recordEditors[spl_object_id($record)] ??= new RecordEditor($this->getEditorConfig(), $record, $this->requestedPosition());
     }
 
     protected function requireRecordEditor(): RecordEditor
@@ -222,7 +253,56 @@ class TranslateAction extends Action
         return $resource::getUrl('translations', array_filter([
             'record' => $editor->record,
             'locale' => $locale ?? $this->evaluate($this->translationLocale),
+            ...$editor->positionQuery(),
         ]));
+    }
+
+    /**
+     * The position asked for: the action's arguments (a modal opened
+     * again at another position), else position().
+     *
+     * @return array<string, string>
+     */
+    protected function requestedPosition(): array
+    {
+        $position = $this->getArguments()['position'] ?? $this->evaluate($this->translationPosition);
+
+        return is_array($position) ? array_map(strval(...), array_filter($position, is_scalar(...))) : [];
+    }
+
+    /**
+     * Open the modal again at another position, having saved or discarded
+     * the unsaved changes.
+     *
+     * @param  array<string, string>  $position
+     */
+    public function switchPosition(Schema $schema, array $position, bool $save): void
+    {
+        if ($save) {
+            // Validates the changed locales, as submitting does.
+            $schema->getState();
+
+            if (! $this->trySave($schema)) {
+                return;
+            }
+        }
+
+        $livewire = $this->getLivewire();
+        $context = [];
+
+        foreach (array_reverse($livewire->mountedActions ?? []) as $mounted) {
+            if (($mounted['name'] ?? null) === $this->getName()) {
+                $context = $mounted['context'] ?? [];
+
+                break;
+            }
+        }
+
+        $livewire->replaceMountedAction($this->getName(), [
+            ...$this->getArguments(),
+            'locale' => $schema->getRawState()[RecordEditor::LOCALE] ?? null,
+            'position' => $position,
+        ], $context);
     }
 
     /**
@@ -236,9 +316,38 @@ class TranslateAction extends Action
     }
 
     /**
-     * @param  array<string, mixed>  $data
+     * Save; with $next, keep the modal open on the next locale that still
+     * needs work.
      */
-    protected function saveTranslations(Schema $schema): void
+    protected function saveTranslations(Schema $schema, bool $next = false): void
+    {
+        $editor = $this->requireRecordEditor();
+
+        if (! $this->trySave($schema)) {
+            $this->halt();
+        }
+
+        if (! $next) {
+            return;
+        }
+
+        $locale = $editor->nextLocale($schema->getRawState()[RecordEditor::LOCALE] ?? null);
+
+        if ($locale === null) {
+            static::sendAllDoneNotification();
+        } else {
+            $editor->openLocale($schema, $locale);
+        }
+
+        $this->halt();
+    }
+
+    /**
+     * Save, telling how it went.
+     *
+     * @return bool whether the translations were saved
+     */
+    protected function trySave(Schema $schema): bool
     {
         $editor = $this->requireRecordEditor();
 
@@ -247,15 +356,15 @@ class TranslateAction extends Action
         } catch (TranslationConflictException $exception) {
             static::sendConflictNotification($editor, $exception);
 
-            $this->halt();
+            return false;
         } catch (ModelNotFoundException) {
             static::sendDeletedNotification();
 
-            $this->halt();
+            return false;
         } catch (TranslationLockException $exception) {
             static::sendLockedNotification($exception);
 
-            $this->halt();
+            return false;
         }
 
         Notification::make()
@@ -263,6 +372,19 @@ class TranslateAction extends Action
             ->title($changed === []
                 ? __('tipi-filament-translations::editor.notifications.unchanged')
                 : __('tipi-filament-translations::editor.notifications.saved'))
+            ->send();
+
+        return true;
+    }
+
+    /**
+     * @internal Shared with TranslateRecord.
+     */
+    public static function sendAllDoneNotification(): void
+    {
+        Notification::make()
+            ->info()
+            ->title(__('tipi-filament-translations::editor.notifications.all_done'))
             ->send();
     }
 

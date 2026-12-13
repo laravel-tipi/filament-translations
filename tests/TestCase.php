@@ -24,6 +24,7 @@ use Livewire\LivewireServiceProvider;
 use Orchestra\Testbench\TestCase as Orchestra;
 use RyanChandler\BladeCaptureDirective\BladeCaptureDirectiveServiceProvider;
 use StijnVanouplines\BladeCountryFlags\BladeCountryFlagsServiceProvider;
+use Tipi\ContentDimensions\ContentDimensionsServiceProvider;
 use Tipi\DbSchema\DbSchemaServiceProvider;
 use Tipi\Localization\Actions\CreateLocale;
 use Tipi\Localization\Data\CreateLocaleData;
@@ -34,6 +35,7 @@ use Tipi\Localization\Models\LocaleContext;
 use Tipi\Support\Enums\TextDirection;
 use Tipi\Translations\Filament\FilamentTranslationsServiceProvider;
 use Tipi\Translations\Filament\Tests\Fixtures\AdminPanelProvider;
+use Tipi\Translations\Filament\Tests\Fixtures\Dimensions\MarketDimension;
 use Tipi\Translations\Filament\Tests\Fixtures\EditorSettings;
 use Tipi\Translations\Filament\Tests\Fixtures\FixturesServiceProvider;
 use Tipi\Translations\Filament\Tests\Fixtures\LockInterceptor;
@@ -64,8 +66,8 @@ use Tipi\Translations\TranslationsServiceProvider;
  * "mysql" or "pgsql" (see engine()). Every test starts from empty
  * databases with the tables an application would have: migrations that
  * DB Schema generates (schema:generate) from Localization's schemas,
- * Translations' schemas (shared table and translation states, both
- * enabled) and the fixture schemas (tests/Fixtures/Schemas), then
+ * content-dimensions' shared table and Translations' translation states
+ * (both enabled) and the fixture schemas (tests/Fixtures/Schemas), then
  * migrate. An unreachable server fails the tests; nothing is skipped.
  */
 abstract class TestCase extends Orchestra
@@ -94,7 +96,8 @@ abstract class TestCase extends Orchestra
 
     /**
      * Options below tipi.translations, by dotted key, on top of both
-     * package tables enabled. Change them with useTranslations().
+     * package tables enabled. "shared.*" options are content-dimensions'
+     * (tipi.content-dimensions.shared). Change them with useTranslations().
      *
      * @var array<string, mixed>
      */
@@ -121,6 +124,7 @@ abstract class TestCase extends Orchestra
             LivewireServiceProvider::class,
             DbSchemaServiceProvider::class,
             LocalizationServiceProvider::class,
+            ContentDimensionsServiceProvider::class,
             TranslationsServiceProvider::class,
             FilamentTranslationsServiceProvider::class,
             BladeCountryFlagsServiceProvider::class,
@@ -168,9 +172,13 @@ abstract class TestCase extends Orchestra
             'context' => $this->localization['context_model'],
         ]);
 
-        // Both package tables, which the fixture models use, are opt-in.
+        // Bottles vary by market too.
+        $config->set('tipi.content-dimensions.dimensions', [MarketDimension::class]);
+
+        // Both package tables, which the fixture models use, are opt-in:
+        // the shared table is content-dimensions'.
         foreach (['shared.register_schema' => true, 'states.register_schema' => true, ...$this->translations] as $option => $value) {
-            $config->set("tipi.translations.{$option}", $value);
+            $config->set(str_starts_with($option, 'shared.') ? "tipi.content-dimensions.{$option}" : "tipi.translations.{$option}", $value);
         }
 
         // DB Schema generates the migrations into a directory of this

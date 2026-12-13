@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Tipi\Translations\Filament\Tests\Fixtures;
 
 use Illuminate\Database\Seeder;
+use Tipi\ContentDimensions\Coordinate;
 use Tipi\Localization\Actions\CreateLocale;
 use Tipi\Localization\Data\CreateLocaleData;
 use Tipi\Support\Enums\TextDirection;
+use Tipi\Translations\Filament\Tests\Fixtures\Models\Bottle;
 use Tipi\Translations\Filament\Tests\Fixtures\Models\Grape;
 use Tipi\Translations\Filament\Tests\Fixtures\Models\Region;
 use Tipi\Translations\Filament\Tests\Fixtures\Models\User;
@@ -22,6 +24,10 @@ final class WorkbenchSeeder extends Seeder
         $create->execute(new CreateLocaleData(code: 'de', name: 'German', nativeName: 'Deutsch', countryCode: 'DE', active: true));
         $create->execute(new CreateLocaleData(code: 'ar', name: 'Arabic', nativeName: 'العربية', textDirection: TextDirection::Rtl, active: true));
         $create->execute(new CreateLocaleData(code: 'fr', name: 'French', nativeName: 'Français', countryCode: 'FR'));
+        // More than five targets: the editor switches locales with the searchable select.
+        $create->execute(new CreateLocaleData(code: 'es', name: 'Spanish', nativeName: 'Español', countryCode: 'ES', active: true));
+        $create->execute(new CreateLocaleData(code: 'it', name: 'Italian', nativeName: 'Italiano', countryCode: 'IT', active: true));
+        $create->execute(new CreateLocaleData(code: 'ru', name: 'Russian', nativeName: 'Русский', countryCode: 'RU', active: true));
 
         $user = User::query()->create(['name' => 'Editor', 'email' => 'editor@example.com', 'password' => 'password']);
 
@@ -58,6 +64,25 @@ Ripe **black cherry**, plum and a hint of [oak](https://example.com/oak).
 
 It grows in Kakheti."])->save();
         }
+
+        // Label and story vary by locale and market.
+        $bottle = new Bottle;
+
+        foreach ([
+            'locale:en' => ['name' => 'Saperavi Reserve'],
+            'locale:ka' => ['name' => 'საფერავი რეზერვი'],
+            'locale:en|market:default' => ['label' => 'Dry red wine', 'story' => "From old vines in Kakheti.\n\nAged in qvevri for a year."],
+            'locale:en|market:russia' => ['label' => 'Dry red wine, imported by Vinoteka'],
+            'locale:ka|market:default' => ['label' => 'მშრალი წითელი ღვინო'],
+            'locale:de|market:default' => ['label' => 'Trockener Rotwein'],
+            'locale:de|market:eu' => ['label' => 'Trockener Rotwein (EU)'],
+        ] as $key => $attributes) {
+            foreach ($attributes as $attribute => $value) {
+                $bottle->setDimensionalValue($attribute, Coordinate::fromKey($key), $value);
+            }
+        }
+
+        $bottle->save();
 
         Region::query()->create(['owner_id' => $user->id])->setTranslations('en', ['name' => 'Kakheti', 'description' => 'Eastern Georgia.'])->save();
     }

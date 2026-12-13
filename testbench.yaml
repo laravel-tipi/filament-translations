@@ -18,6 +18,7 @@ providers:
   - Livewire\LivewireServiceProvider
   - Tipi\DbSchema\DbSchemaServiceProvider
   - Tipi\Localization\LocalizationServiceProvider
+  - Tipi\ContentDimensions\ContentDimensionsServiceProvider
   - Tipi\Translations\TranslationsServiceProvider
   - Tipi\Translations\Filament\FilamentTranslationsServiceProvider
   - StijnVanouplines\BladeCountryFlags\BladeCountryFlagsServiceProvider

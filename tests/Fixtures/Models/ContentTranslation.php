@@ -4,13 +4,13 @@ declare(strict_types=1);
 
 namespace Tipi\Translations\Filament\Tests\Fixtures\Models;
 
-use Tipi\Translations\Models\Translation;
+use Tipi\ContentDimensions\Models\DimensionalValue;
 
 /**
- * A custom shared translations model (tipi.translations.shared.model):
+ * A custom shared table model (tipi.content-dimensions.shared.model):
  * its own table, on the "secondary" connection.
  */
-final class ContentTranslation extends Translation
+final class ContentTranslation extends DimensionalValue
 {
     protected $table = 'content_translations';
 

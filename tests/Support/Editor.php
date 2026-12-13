@@ -78,6 +78,13 @@ final class Editor
         return $this;
     }
 
+    public function saveAndNext(): self
+    {
+        $this->page ? $this->livewire->call('saveAndNext') : $this->livewire->callMountedAction(['next' => true]);
+
+        return $this;
+    }
+
     public function assertSaved(): self
     {
         $this->livewire->assertHasNoErrors();
