@@ -19,6 +19,8 @@ use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Tipi\Support\Locale;
+use Tipi\Translations\Filament\Actions\ExportTranslationsBulkAction;
+use Tipi\Translations\Filament\Actions\ImportTranslationsAction;
 use Tipi\Translations\Filament\Actions\TranslateAction;
 use Tipi\Translations\Filament\Forms\Components\ItemId;
 use Tipi\Translations\Filament\Resources\Concerns\Translatable;
@@ -59,7 +61,9 @@ final class WineResource extends Resource
                 TranslationsColumn::make(),
             ])
             ->filters([TranslationStatusFilter::make()])
-            ->recordActions([TranslateAction::make(), EditAction::make()]);
+            ->recordActions([TranslateAction::make(), EditAction::make()])
+            ->headerActions([ImportTranslationsAction::make()])
+            ->toolbarActions([ExportTranslationsBulkAction::make()]);
     }
 
     public static function translationForm(Schema $schema, ?Locale $locale = null): Schema

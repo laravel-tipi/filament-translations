@@ -11,6 +11,7 @@ use Illuminate\Support\HtmlString;
 use Tipi\Support\Locale;
 use Tipi\Translations\Filament\Content\Inline;
 use Tipi\Translations\Filament\Content\InvalidTranslation;
+use Tipi\Translations\Filament\Content\Nodes\TextNode;
 use Tipi\Translations\Filament\Content\Segment;
 use Tipi\Translations\Filament\Content\SegmentText;
 use Tipi\Translations\Filament\Editor\RecordEditor;
@@ -181,6 +182,80 @@ final class SegmentRow extends Component
     public function isInheritedStale(): bool
     {
         return isset($this->editor->inherited($this->locale->code, $this->segment->attribute)['stale'][$this->segment->path]);
+    }
+
+    /**
+     * What the length hint needs, for plain texts: the field's limits and
+     * the source's length, counted as validation counts (code points of
+     * the trimmed text). Null without a hint.
+     *
+     * @return array{max: int|null, min: int|null, source: int}|null
+     */
+    public function getLengthHint(): ?array
+    {
+        if (! $this->editor->config->hasLengthHints() || $this->segment->rich) {
+            return null;
+        }
+
+        return [
+            'max' => isset($this->segment->length['max']) ? (int) $this->segment->length['max'] : null,
+            'min' => isset($this->segment->length['min']) ? (int) $this->segment->length['min'] : null,
+            'source' => mb_strlen((string) TextNode::normalize($this->segment->text)),
+        ];
+    }
+
+    public function canSuggest(): bool
+    {
+        return $this->editor->canSuggest($this->locale->code);
+    }
+
+    /**
+     * The request a "Suggest" click sends: "locale|segment key", with a
+     * nonce added in the browser so the same row can ask again.
+     */
+    public function getSuggestRequest(): string
+    {
+        return $this->locale->code.'|'.$this->segment->key();
+    }
+
+    public function getSuggestStatePath(): string
+    {
+        $root = $this->getRootContainer()->getStatePath();
+
+        return (filled($root) ? $root.'.' : '').RecordEditor::SUGGEST;
+    }
+
+    public function isSuggested(): bool
+    {
+        return $this->editor->isSuggested($this->getRootContainer()->getRawState(), $this->locale->code, $this->segment->key());
+    }
+
+    /**
+     * Glossary warnings for the text in the form.
+     *
+     * @return list<string>
+     */
+    public function getGlossaryWarnings(): array
+    {
+        $text = data_get($this->getRootContainer()->getRawState(), RecordEditor::TRANSLATIONS.'.'.$this->locale->code.'.'.$this->segment->key());
+
+        return $this->editor->glossaryWarnings($this->locale->code, $this->segment, is_string($text) ? $text : null);
+    }
+
+    /**
+     * Where the segment stands, as stored (see RecordEditor::segmentStatus()).
+     */
+    public function getStatus(): string
+    {
+        return $this->editor->segmentStatus($this->locale->code, $this->segment);
+    }
+
+    /**
+     * Whether the segment failed validation or conflicted on the last save.
+     */
+    public function hasProblems(): bool
+    {
+        return $this->getConflict() !== null || $this->getLivewire()->getErrorBag()->has($this->getInputStatePath());
     }
 
     public function isTranslated(): bool

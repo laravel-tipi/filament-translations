@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Tipi\Translations\Filament\Tests\Fixtures;
 
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\ServiceProvider;
 use Tipi\Translations\Filament\Tests\Fixtures\Models\User;
+use Tipi\Translations\Filament\TranslationEditor;
 
 /**
  * The test environment as a runnable app (see testbench.yaml): the
@@ -42,5 +44,17 @@ final class WorkbenchServiceProvider extends ServiceProvider
         $config->set('tipi.content-dimensions.dimensions', [Dimensions\MarketDimension::class]);
         $config->set('tipi.translations.states.register_schema', true);
         $config->set('tipi.db-schema.discover', [dirname(__DIR__).'/Fixtures/Schemas' => 'Tipi\\Translations\\Filament\\Tests\\Fixtures\\Schemas']);
+
+        // To try the editor's suggestions and glossary: a pseudo
+        // translation that keeps the tags, and a few terms.
+        EditorSettings::$panel = fn (TranslationEditor $editor): TranslationEditor => $editor
+            ->machineTranslation(fn (array $texts, string $from, string $to): array => array_map(
+                fn (string $text): string => '['.$to.'] '.$text,
+                $texts,
+            ))
+            ->glossary(fn (Model $record, string $from, string $to): array => [
+                'Saperavi' => $to === 'ka' ? ['საფერავი'] : ['Saperawi'],
+                'qvevri' => false,
+            ]);
     }
 }

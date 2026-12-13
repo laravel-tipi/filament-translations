@@ -28,6 +28,10 @@
     @endunless
     {{-- Filament dispatches "expand" up from the first invalid field: show its locale. --}}
     x-on:expand="if ($wire.get({{ $navigation }}) !== {{ $code }}) $wire.set({{ $navigation }}, {{ $code }})"
+    {{-- The segment filter: rows are hidden with CSS, in the browser. --}}
+    x-data="{ filter: sessionStorage.getItem('tipi-tr-filter') ?? 'all' }"
+    x-init="$watch('filter', (value) => sessionStorage.setItem('tipi-tr-filter', value))"
+    x-bind:data-filter="filter"
 >
     <header class="fi-tipi-tr-panel-header">
         @if ($reference !== null)
@@ -92,6 +96,26 @@
         <p class="fi-tipi-tr-notice" role="status">
             {{ __('tipi-filament-translations::editor.panel.outdated_notice', ['date' => $progress->outdatedSince?->isoFormat('LL')]) }}
         </p>
+    @endif
+
+    @if ($hasSegments())
+        @php($counts = $getFilterCounts())
+
+        <div class="fi-tipi-tr-filters" role="group" aria-label="{{ __('tipi-filament-translations::editor.filters.label') }}">
+            @foreach ($counts as $filter => $count)
+                <button
+                    type="button"
+                    class="fi-tipi-tr-filter"
+                    data-filter-option="{{ $filter }}"
+                    x-on:click="filter = {{ Js::from($filter) }}"
+                    x-bind:aria-pressed="filter === {{ Js::from($filter) }}"
+                    x-bind:class="{ 'fi-tipi-tr-filter-active': filter === {{ Js::from($filter) }} }"
+                >
+                    {{ __('tipi-filament-translations::editor.filters.'.$filter) }}
+                    <span class="fi-tipi-tr-filter-count">{{ $count }}</span>
+                </button>
+            @endforeach
+        </div>
     @endif
 
     @unless ($hasSegments())

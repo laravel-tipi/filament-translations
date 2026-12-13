@@ -11,6 +11,10 @@
     $inputPath = Js::from($getInputStatePath());
     $label = $getLabel();
     $showLabel = $segment->context !== [] || $segment->role !== 'text';
+    $status = $getStatus();
+    $problems = $hasProblems();
+    $lengthHint = $getLengthHint();
+    $glossary = $getGlossaryWarnings();
 @endphp
 
 <div
@@ -24,6 +28,10 @@
             ])
     }}
     data-segment="{{ $segment->key() }}"
+    data-status="{{ $status }}"
+    data-needs-work="{{ $problems || \Tipi\Translations\Filament\Editor\RecordEditor::needsWork($status) ? '1' : '0' }}"
+    data-errors="{{ $problems ? '1' : '0' }}"
+    data-glossary="{{ $glossary !== [] ? '1' : '0' }}"
 >
     <div class="fi-tipi-tr-cell fi-tipi-tr-cell-reference" lang="{{ $reference->code }}" dir="{{ $reference->textDirection->value }}">
         @if ($showLabel)
@@ -39,7 +47,22 @@
         @endif
     </div>
 
-    <div class="fi-tipi-tr-cell fi-tipi-tr-cell-target">
+    <div
+        class="fi-tipi-tr-cell fi-tipi-tr-cell-target"
+        @if ($lengthHint !== null)
+            {{--
+                Counted as validation counts: code points of the trimmed text.
+                From the field's state, so typing, copying and suggestions count.
+            --}}
+            x-data="{
+                get length() {
+                    const value = $wire.$get({{ $inputPath }})
+
+                    return [...(typeof value === 'string' ? value : '').replace(/^[ \t\n\r\0\x0B]+|[ \t\n\r\0\x0B]+$/g, '')].length
+                },
+            }"
+        @endif
+    >
         {{ $getChildSchema() }}
 
         @if ($conflict !== null)
@@ -88,7 +111,51 @@
             </div>
         @endif
 
+        @if ($lengthHint !== null)
+            @php
+                $max = $lengthHint['max'];
+                $min = $lengthHint['min'];
+                $sourceLength = $lengthHint['source'];
+            @endphp
+
+            <p
+                class="fi-tipi-tr-length"
+                aria-live="polite"
+                x-bind:class="{ 'fi-tipi-tr-length-over': {{ $max === null ? 'false' : 'length > '.$max }} || {{ $min === null ? 'false' : '(length > 0 && length < '.$min.')' }} }"
+                @if ($max === null) x-show="length > 0" x-cloak @endif
+            >
+                @if ($max !== null)
+                    <span x-text="length + ' / ' + {{ $max }}"></span>
+                    <span x-text="length > {{ $max }} ? {{ Js::from(__('tipi-filament-translations::editor.length.over')) }}.replace(':count', length - {{ $max }}) : ''"></span>
+                @else
+                    <span x-text="{{ Js::from(__('tipi-filament-translations::editor.length.count')) }}.replace(':count', length).replace(':source', {{ $sourceLength }})"></span>
+                    @if ($sourceLength > 20)
+                        <span class="fi-tipi-tr-length-soft" x-show="length > {{ $sourceLength * 2 }}">{{ __('tipi-filament-translations::editor.length.longer') }}</span>
+                        <span class="fi-tipi-tr-length-soft" x-show="length > 0 && length < {{ intdiv($sourceLength, 2) }}">{{ __('tipi-filament-translations::editor.length.shorter') }}</span>
+                    @endif
+                @endif
+
+                @if ($min !== null)
+                    <span x-show="length > 0 && length < {{ $min }}">{{ __('tipi-filament-translations::editor.length.under', ['min' => $min]) }}</span>
+                @endif
+            </p>
+        @endif
+
+        @if ($glossary !== [])
+            <ul class="fi-tipi-tr-glossary" role="status">
+                @foreach ($glossary as $warning)
+                    <li>{{ $warning }}</li>
+                @endforeach
+            </ul>
+        @endif
+
         <div class="fi-tipi-tr-row-footer">
+            @if ($isSuggested())
+                <x-filament::badge size="sm" color="info" :icon="Heroicon::Sparkles">
+                    {{ __('tipi-filament-translations::editor.suggest.suggested') }}
+                </x-filament::badge>
+            @endif
+
             @if ($isStale())
                 <x-filament::badge size="sm" color="warning" :icon="Heroicon::Clock">
                     {{ __('tipi-filament-translations::editor.row.outdated') }}
@@ -118,6 +185,21 @@
                     x-on:click="$wire.set({{ $inputPath }}, {{ Js::from($referenceText) }})"
                 >
                     {{ __('tipi-filament-translations::editor.row.copy', ['locale' => $reference->name]) }}
+                </x-filament::link>
+            @endif
+
+            @if ($canSuggest())
+                <x-filament::link
+                    tag="button"
+                    type="button"
+                    size="sm"
+                    color="gray"
+                    :icon="Heroicon::Sparkles"
+                    data-suggest
+                    wire:loading.attr="disabled"
+                    x-on:click="$wire.set({{ Js::from($getSuggestStatePath()) }}, {{ Js::from($getSuggestRequest()) }} + '|' + Date.now())"
+                >
+                    {{ __('tipi-filament-translations::editor.suggest.row') }}
                 </x-filament::link>
             @endif
         </div>

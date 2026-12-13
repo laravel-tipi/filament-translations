@@ -1,6 +1,6 @@
 # Design: editing across dimensions, the locale switcher, copying
 
-Status: **implemented** in 0.6.0 (unreleased), as approved: reload on position change, locale-only fields editable under a note, inherited texts counted as translated when their source matches. Differences from the proposal are noted where they apply.
+Status: **implemented** in 0.6.0, as approved: reload on position change, locale-only fields editable under a note, inherited texts counted as translated when their source matches. Differences from the proposal are noted where they apply.
 
 Requires Translations `^0.6.1` and content-dimensions `^0.3`.
 

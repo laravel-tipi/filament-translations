@@ -15,6 +15,7 @@ use Tipi\Translations\Filament\Content\ContentSchema;
 use Tipi\Translations\Filament\Editor\RecordEditor;
 use Tipi\Translations\Filament\Support\Introspection;
 use Tipi\Translations\Filament\Support\LocaleProgress;
+use Tipi\Translations\Filament\Tables\Filters\TranslationStatusFilter;
 use Tipi\Translations\Filament\TranslationEditor;
 
 /**
@@ -39,6 +40,11 @@ class TranslationsColumn extends Column
      * @var list<string>|null
      */
     protected ?ContentSchema $contentSchema = null;
+
+    /**
+     * @var array<string, string>|Closure|null
+     */
+    protected array|Closure|null $position = null;
 
     public static function make(?string $name = 'translations'): static
     {
@@ -74,6 +80,41 @@ class TranslationsColumn extends Column
         $this->actionName = $name;
 
         return $this;
+    }
+
+    /**
+     * Report progress at this position, for attributes that vary by other
+     * dimensions than the locale: dimension => value. By default, the
+     * position of the table's TranslationStatusFilter, else the default
+     * position.
+     *
+     * @param  array<string, string>|Closure|null  $position
+     */
+    public function position(array|Closure|null $position): static
+    {
+        $this->position = $position;
+
+        return $this;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function getPosition(): array
+    {
+        $position = $this->evaluate($this->position);
+
+        if (is_array($position)) {
+            return array_map(strval(...), $position);
+        }
+
+        foreach ($this->getTable()->getFilters() as $filter) {
+            if ($filter instanceof TranslationStatusFilter) {
+                return $filter->getPosition();
+            }
+        }
+
+        return [];
     }
 
     public function getLimit(): int
@@ -130,7 +171,8 @@ class TranslationsColumn extends Column
             return ['href' => null, 'click' => null];
         }
 
-        $action = $action($locale === null ? [] : ['locale' => $locale])->record($record);
+        $position = $this->getPosition();
+        $action = $action(array_filter(['locale' => $locale, 'position' => $position]))->record($record);
 
         if (! $action->isVisible()) {
             return ['href' => null, 'click' => null];
@@ -146,7 +188,7 @@ class TranslationsColumn extends Column
      */
     protected function getRecordEditor(Model $record): RecordEditor
     {
-        $editor = new RecordEditor($this->getEditorConfig(), $record);
+        $editor = new RecordEditor($this->getEditorConfig(), $record, $this->getPosition());
 
         // The form is read once for the table, not for every row.
         $this->contentSchema ??= $editor->schema();

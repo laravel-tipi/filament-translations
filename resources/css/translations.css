@@ -498,3 +498,189 @@
     color: var(--warning-300);
     background: color-mix(in oklab, var(--warning-400) 10%, transparent);
 }
+
+/* Segment filters: hidden with CSS, so filtering costs no request. Rows
+   with problems are never hidden. */
+
+.fi-tipi-tr-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+}
+
+.fi-tipi-tr-filter {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.375rem;
+    padding: 0.25rem 0.625rem;
+    font-size: 0.75rem;
+    font-weight: 500;
+    color: var(--gray-700);
+    background: transparent;
+    border: 1px solid var(--gray-200);
+    border-radius: 9999px;
+    cursor: pointer;
+}
+
+:where(.dark) .fi-tipi-tr-filter {
+    color: var(--gray-300);
+    border-color: color-mix(in oklab, var(--gray-50) 15%, transparent);
+}
+
+.fi-tipi-tr-filter-active {
+    color: var(--primary-700);
+    background: color-mix(in oklab, var(--primary-500) 10%, transparent);
+    border-color: var(--primary-500);
+}
+
+:where(.dark) .fi-tipi-tr-filter-active {
+    color: var(--primary-400);
+}
+
+.fi-tipi-tr-filter-count {
+    font-variant-numeric: tabular-nums;
+    opacity: 0.75;
+}
+
+.fi-tipi-tr-panel[data-filter="needs-work"] .fi-tipi-tr-row:not([data-needs-work="1"]),
+.fi-tipi-tr-panel[data-filter="missing"] .fi-tipi-tr-row:not([data-status="missing"], [data-errors="1"]),
+.fi-tipi-tr-panel[data-filter="outdated"] .fi-tipi-tr-row:not([data-status$="outdated"], [data-errors="1"]),
+.fi-tipi-tr-panel[data-filter="errors"] .fi-tipi-tr-row:not([data-errors="1"]),
+.fi-tipi-tr-panel[data-filter="glossary"] .fi-tipi-tr-row:not([data-glossary="1"], [data-errors="1"]),
+.fi-tipi-tr-panel[data-filter="glossary"] :is(.fi-tipi-tr-attribute, .fi-tipi-tr-shared):not(:has(.fi-tipi-tr-row:is([data-glossary="1"], [data-errors="1"]))),
+.fi-tipi-tr-panel[data-filter="needs-work"] :is(.fi-tipi-tr-attribute, .fi-tipi-tr-shared):not(:has(.fi-tipi-tr-row[data-needs-work="1"])),
+.fi-tipi-tr-panel[data-filter="missing"] :is(.fi-tipi-tr-attribute, .fi-tipi-tr-shared):not(:has(.fi-tipi-tr-row:is([data-status="missing"], [data-errors="1"]))),
+.fi-tipi-tr-panel[data-filter="outdated"] :is(.fi-tipi-tr-attribute, .fi-tipi-tr-shared):not(:has(.fi-tipi-tr-row:is([data-status$="outdated"], [data-errors="1"]))),
+.fi-tipi-tr-panel[data-filter="errors"] :is(.fi-tipi-tr-attribute, .fi-tipi-tr-shared):not(:has(.fi-tipi-tr-row[data-errors="1"])) {
+    display: none;
+}
+
+/* Length hints */
+
+.fi-tipi-tr-length {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-block-start: 0.25rem;
+    font-size: 0.75rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--gray-500);
+}
+
+.fi-tipi-tr-length-over {
+    color: var(--danger-600);
+}
+
+:where(.dark) .fi-tipi-tr-length-over {
+    color: var(--danger-400);
+}
+
+.fi-tipi-tr-length-soft {
+    color: var(--warning-600);
+}
+
+:where(.dark) .fi-tipi-tr-length-soft {
+    color: var(--warning-400);
+}
+
+/* Import preview */
+
+.fi-tipi-tr-import {
+    display: grid;
+    gap: 0.75rem;
+    font-size: 0.875rem;
+}
+
+.fi-tipi-tr-import-summary {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(6rem, 1fr));
+    gap: 0.5rem;
+}
+
+.fi-tipi-tr-import-summary > div {
+    padding: 0.5rem 0.75rem;
+    border: 1px solid var(--gray-200);
+    border-radius: 0.5rem;
+}
+
+:where(.dark) .fi-tipi-tr-import-summary > div {
+    border-color: color-mix(in oklab, var(--gray-50) 10%, transparent);
+}
+
+.fi-tipi-tr-import-summary dt {
+    font-size: 0.75rem;
+    color: var(--gray-500);
+}
+
+.fi-tipi-tr-import-summary dd {
+    font-size: 1.25rem;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+/* Glossary warnings */
+
+.fi-tipi-tr-glossary {
+    margin: 0.25rem 0 0;
+    padding: 0;
+    list-style: none;
+    font-size: 0.75rem;
+    color: var(--warning-700);
+}
+
+:where(.dark) .fi-tipi-tr-glossary {
+    color: var(--warning-400);
+}
+
+/* Progress widget */
+
+.fi-tipi-tr-widget-tools {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.fi-tipi-tr-widget-scroll {
+    overflow-x: auto;
+}
+
+.fi-tipi-tr-widget-table {
+    width: 100%;
+    font-size: 0.875rem;
+    border-collapse: collapse;
+}
+
+.fi-tipi-tr-widget-table th,
+.fi-tipi-tr-widget-table td {
+    padding: 0.5rem 0.75rem;
+    text-align: start;
+    white-space: nowrap;
+    border-block-end: 1px solid var(--gray-200);
+}
+
+:where(.dark) .fi-tipi-tr-widget-table th,
+:where(.dark) .fi-tipi-tr-widget-table td {
+    border-color: color-mix(in oklab, var(--gray-50) 10%, transparent);
+}
+
+.fi-tipi-tr-widget-table thead th {
+    font-weight: 500;
+    color: var(--gray-500);
+}
+
+.fi-tipi-tr-widget-table td {
+    font-variant-numeric: tabular-nums;
+}
+
+.fi-tipi-tr-widget-count {
+    font-weight: 500;
+}
+
+.fi-tipi-tr-widget-count:hover {
+    text-decoration: underline;
+}
+
+.fi-tipi-tr-widget-outdated {
+    display: inline-block;
+    margin-inline-start: 0.5rem;
+}

@@ -1,6 +1,21 @@
 # Changelog
 
-## 0.6.0 (unreleased)
+## 0.6.1
+
+### Added
+- **Segment filters** in each locale panel: All, Needs work, Missing, Outdated, Errors (and Glossary with a glossary), with counts. They filter in the browser, by the texts as stored; rows with errors are never hidden.
+- **Markets in tables**: `TranslationStatusFilter` has a picker per dimension for models that vary by more than the locale, and filters at that position; `TranslationsColumn` follows it (or `->position([...])`), and its badges open the editor there.
+- **Length hints** under plain-text fields: a live count against the field's `maxLength`, or beside the source's length with a hint when much longer or shorter. Counted as validation counts; never blocking. `TranslationEditor::lengthHints(false)` hides them.
+- **XLIFF 1.2 and CSV export and import** for translation agencies: `ExportTranslationsBulkAction` (and **Export…** in a locale's actions), `ImportTranslationsAction` with a preview. Imports are saved as the editor saves; texts whose source changed since the export, or changed here since, are conflicts and left out.
+- **Machine-translation suggestions**: `TranslationEditor::machineTranslation()` with a `Contracts\TranslationProvider` or a closure (`MachineTranslation\CallbackProvider`). **Suggest** per row and **Suggest for empty fields**: unsaved changes, marked until edited or saved.
+- **Glossary warnings**: `TranslationEditor::glossary()` with a closure or a `Contracts\Glossary`. Never blocking.
+- **Dashboard widget** `TranslationProgressWidget`: records complete and outdated per resource and locale, cached, with a market picker; `php artisan translations:progress [--warm]` counts from the scheduler.
+- `ext-zip` is suggested, for exporting several locales as XLIFF at once.
+
+### Fixed
+- Texts inherited from another market without a recorded source (stored outside the editor) counted as current even when the source differs at the market they're shown in. They are now compared with the source where they are stored.
+
+## 0.6.0
 
 The version follows Translations 0.6, which it requires; there is no 0.4.0 or 0.5.0 of this package, and it follows 0.3.0. Translations is built on [laravel-tipi/content-dimensions](https://github.com/laravel-tipi/content-dimensions) since 0.5: the editor edits through Translations' public API, and edits attributes that vary by other dimensions than the locale (a market) too. See "Upgrading from 0.3" below.
 

@@ -10,9 +10,12 @@ use Filament\Resources\Resource;
 use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
+use Tipi\Translations\Filament\Actions\ExportTranslationsBulkAction;
+use Tipi\Translations\Filament\Actions\ImportTranslationsAction;
 use Tipi\Translations\Filament\Actions\TranslateAction;
 use Tipi\Translations\Filament\Resources\Concerns\Translatable;
 use Tipi\Translations\Filament\Tables\Columns\TranslationsColumn;
+use Tipi\Translations\Filament\Tables\Filters\TranslationStatusFilter;
 use Tipi\Translations\Filament\Tests\Fixtures\EditorSettings;
 use Tipi\Translations\Filament\Tests\Fixtures\Models\Bottle;
 use Tipi\Translations\Filament\Tests\Fixtures\Resources\Bottles\ListBottles;
@@ -32,7 +35,10 @@ final class BottleResource extends Resource
     {
         return $table
             ->columns([TextColumn::make('id'), TranslationsColumn::make()])
-            ->recordActions([TranslateAction::make()]);
+            ->filters([TranslationStatusFilter::make()])
+            ->recordActions([TranslateAction::make()])
+            ->headerActions([ImportTranslationsAction::make()])
+            ->toolbarActions([ExportTranslationsBulkAction::make()]);
     }
 
     public static function translationForm(Schema $schema): Schema

@@ -8,6 +8,7 @@ use Filament\Support\Assets\Css;
 use Filament\Support\Facades\FilamentAsset;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
+use Tipi\Translations\Filament\Commands\TranslationProgressCommand;
 
 /**
  * The package has no configuration of its own: editor settings belong to
@@ -31,7 +32,8 @@ final class FilamentTranslationsServiceProvider extends PackageServiceProvider
         $package
             ->name(self::NAMESPACE)
             ->hasViews()
-            ->hasTranslations();
+            ->hasTranslations()
+            ->hasCommand(TranslationProgressCommand::class);
     }
 
     public function packageBooted(): void

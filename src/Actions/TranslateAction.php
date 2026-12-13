@@ -54,7 +54,7 @@ class TranslateAction extends Action
     protected array|Closure|null $translationPosition = null;
 
     /**
-     * @var array<int, RecordEditor>
+     * @var array<string, RecordEditor> by record and position
      */
     protected array $recordEditors = [];
 
@@ -199,7 +199,9 @@ class TranslateAction extends Action
             return null;
         }
 
-        return $this->recordEditors[spl_object_id($record)] ??= new RecordEditor($this->getEditorConfig(), $record, $this->requestedPosition());
+        $position = $this->requestedPosition();
+
+        return $this->recordEditors[spl_object_id($record).'|'.json_encode($position)] ??= new RecordEditor($this->getEditorConfig(), $record, $position);
     }
 
     protected function requireRecordEditor(): RecordEditor

@@ -36,6 +36,9 @@
         "pestphp/pest-plugin-browser": "^5.2",
         "pestphp/pest-plugin-laravel": "^5.0"
     },
+    "suggest": {
+        "ext-zip": "To export several languages as XLIFF at once (zipped)."
+    },
     "autoload": {
         "psr-4": {
             "Tipi\\Translations\\Filament\\": "src/"

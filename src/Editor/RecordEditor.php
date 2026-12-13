@@ -9,6 +9,7 @@ use Closure;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Select;
+use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Component;
 use Filament\Schemas\Components\Grid;
 use Filament\Schemas\Components\Text;
@@ -21,6 +22,7 @@ use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use LogicException;
+use Throwable;
 use Tipi\ContentDimensions\Contracts\ListsValues;
 use Tipi\ContentDimensions\Coordinate;
 use Tipi\ContentDimensions\DimensionRegistry;
@@ -129,6 +131,10 @@ final class RecordEditor
 
     public const string POSITION_CHOICE = 'position_choice';
 
+    public const string SUGGESTED = 'suggested';
+
+    public const string SUGGEST = 'suggest';
+
     private readonly LocaleRegistry $registry;
 
     private readonly LocaleContexts $contexts;
@@ -175,6 +181,13 @@ final class RecordEditor
      * @var (Closure(Schema, array<string, string>, bool): void)|null
      */
     private ?Closure $positionSwitcher = null;
+
+    /**
+     * @var array<string, array<string, list<string>|false>> locale => glossary terms
+     */
+    private array $glossaryTerms = [];
+
+    private bool $authorizesPosition = true;
 
     /**
      * @param  array<string, string>  $requestedPosition  dimension => value, checked (see position())
@@ -447,7 +460,20 @@ final class RecordEditor
             }
         }
 
-        return $this->position = $position === $default || $this->canAccessAt($position) ? $position : $default;
+        return $this->position = $position === $default || ! $this->authorizesPosition || $this->canAccessAt($position) ? $position : $default;
+    }
+
+    /**
+     * For reports of every locale (progress counts), not editing: the
+     * position is checked against the values offered, not against what
+     * the current user may translate.
+     */
+    public function forReporting(): self
+    {
+        $this->authorizesPosition = false;
+        $this->position = null;
+
+        return $this;
     }
 
     public function isDefaultPosition(): bool
@@ -840,6 +866,41 @@ final class RecordEditor
     }
 
     /**
+     * Where a segment of a locale stands, as stored (not as being typed):
+     * "translated", "outdated" (translated from a source text that changed
+     * since), "inherited" or "inherited-outdated" (from another position),
+     * or "missing".
+     */
+    public function segmentStatus(string $locale, Segment $segment): string
+    {
+        $content = $this->content();
+
+        if (isset($content->stale($locale, $segment->attribute)[$segment->path])) {
+            return 'outdated';
+        }
+
+        if (isset($this->alignment($locale, $segment->attribute)->texts[$segment->path])) {
+            return 'translated';
+        }
+
+        $inherited = $this->inherited($locale, $segment->attribute);
+
+        if (isset($inherited['texts'][$segment->path])) {
+            return isset($inherited['stale'][$segment->path]) ? 'inherited-outdated' : 'inherited';
+        }
+
+        return 'missing';
+    }
+
+    /**
+     * Whether a segment status needs a translator's work.
+     */
+    public static function needsWork(string $status): bool
+    {
+        return in_array($status, ['missing', 'outdated', 'inherited-outdated'], true);
+    }
+
+    /**
      * Whether a locale's attribute has its own value or draft at a
      * position other than the default, which clearing gives back to what
      * it inherits.
@@ -933,6 +994,11 @@ final class RecordEditor
             Hidden::make(self::CONFLICTS),
             Hidden::make(self::REVIEWED),
             Hidden::make(self::PUBLISH),
+            Hidden::make(self::SUGGESTED)->dehydrated(false),
+            Hidden::make(self::SUGGEST)
+                ->live()
+                ->dehydrated(false)
+                ->afterStateUpdated(fn (Hidden $component, ?string $state) => $this->resolveSuggestRequest($component->getRootContainer(), $state)),
             DimensionBar::make($this),
             // Sized by the editor's width, so modals and pages behave alike.
             Grid::make(['default' => 1, '@xl' => 4])
@@ -977,6 +1043,8 @@ final class RecordEditor
             self::POSITION => $this->position(),
             self::PENDING_POSITION => null,
             self::POSITION_CHOICE => null,
+            self::SUGGESTED => [],
+            self::SUGGEST => null,
         ];
     }
 
@@ -1302,7 +1370,7 @@ final class RecordEditor
      */
     private function clearRequests(Schema $root, string $locale): void
     {
-        foreach ([self::REVIEWED, self::PUBLISH] as $key) {
+        foreach ([self::REVIEWED, self::PUBLISH, self::SUGGESTED] as $key) {
             $requests = data_get($root->getRawState(), $key);
             $requests = is_array($requests) ? $requests : [];
             unset($requests[$locale]);
@@ -1808,6 +1876,224 @@ final class RecordEditor
         }
 
         return $copied;
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Machine translation and glossary
+    |--------------------------------------------------------------------------
+    */
+
+    public function canSuggest(string $locale): bool
+    {
+        return $this->config->getMachineTranslation() !== null && $this->canTranslate($locale);
+    }
+
+    /**
+     * Fill a loaded locale's fields with machine translations, as unsaved
+     * changes marked as suggested: one segment, or every empty one. They
+     * are translated from the reference shown beside them (the source by
+     * default), or from the source where the reference has no text.
+     *
+     * @return int|null the fields filled, null when the provider failed
+     *
+     * @throws AuthorizationException
+     */
+    public function suggest(Schema $root, string $locale, ?string $key = null): ?int
+    {
+        $this->authorizeTranslate($locale);
+
+        $provider = $this->config->getMachineTranslation();
+        $state = $root->getRawState();
+        $current = data_get($state, self::TRANSLATIONS.'.'.$locale);
+
+        if ($provider === null || ! is_array($current)) {
+            return 0;
+        }
+
+        $source = $this->sourceLocale()->code;
+        $reference = $this->config->isComparison() && is_string($state[self::REFERENCE] ?? null) && $this->referenceOptions($locale)->has($state[self::REFERENCE])
+            ? $state[self::REFERENCE]
+            : $source;
+        $requests = [];
+
+        foreach ($this->segments($locale) as $segmentKey => $segment) {
+            if ($key !== null ? $segmentKey !== $key : self::loose($current[$segmentKey] ?? null) !== null) {
+                continue;
+            }
+
+            $text = $reference === $source ? null : $this->referenceText($reference, $segment);
+            $requests[$text === null ? $source : $reference][$segmentKey] = $text ?? $segment->text;
+        }
+
+        $suggested = data_get($state, self::SUGGESTED.'.'.$locale);
+        $suggested = is_array($suggested) ? $suggested : [];
+        $filled = 0;
+
+        try {
+            foreach ($requests as $from => $texts) {
+                foreach (array_chunk($texts, 50, preserve_keys: true) as $batch) {
+                    $results = $provider->translate(array_values($batch), (string) $from, $locale);
+
+                    foreach (array_keys($batch) as $index => $segmentKey) {
+                        $result = $results[$index] ?? null;
+
+                        if (is_string($result) && trim($result) !== '') {
+                            $current[$segmentKey] = $suggested[$segmentKey] = trim($result);
+                            $filled++;
+                        }
+                    }
+                }
+            }
+        } catch (Throwable $exception) {
+            report($exception);
+
+            return null;
+        }
+
+        if ($filled > 0) {
+            $root->fillPartially([self::TRANSLATIONS => [$locale => $current]], [self::TRANSLATIONS.'.'.$locale]);
+
+            $all = data_get($root->getRawState(), self::SUGGESTED);
+            $all = is_array($all) ? $all : [];
+            $all[$locale] = $suggested;
+            $root->partialRawState([self::SUGGESTED => $all]);
+        }
+
+        return $filled;
+    }
+
+    /**
+     * A row asked for a suggestion: "locale|segment key|nonce".
+     */
+    public function resolveSuggestRequest(Schema $root, ?string $request): void
+    {
+        $root->partialRawState([self::SUGGEST => null]);
+
+        [$locale, $key] = array_pad(explode('|', (string) $request), 2, '');
+
+        if (! $this->locales()->has($locale) || ! isset($this->segments($locale)[$key])) {
+            return;
+        }
+
+        self::notifySuggested($this->suggest($root, $locale, $key));
+    }
+
+    /**
+     * @internal Shared with the locale panel.
+     */
+    public static function notifySuggested(?int $filled): void
+    {
+        match (true) {
+            $filled === null => Notification::make()->danger()->title(__('tipi-filament-translations::editor.suggest.failed'))->send(),
+            $filled === 0 => Notification::make()->warning()->title(__('tipi-filament-translations::editor.suggest.none'))->send(),
+            default => Notification::make()->success()->title(trans_choice('tipi-filament-translations::editor.suggest.filled', $filled, ['count' => $filled]))->send(),
+        };
+    }
+
+    /**
+     * Whether a segment holds the machine suggestion it was filled with,
+     * unedited.
+     */
+    public function isSuggested(array|object $state, string $locale, string $key): bool
+    {
+        $suggested = data_get($state, self::SUGGESTED.'.'.$locale.'.'.$key);
+
+        return is_string($suggested) && self::loose(data_get($state, self::TRANSLATIONS.'.'.$locale.'.'.$key)) === self::loose($suggested);
+    }
+
+    /**
+     * Glossary warnings for a segment's text: terms of the source that the
+     * translation doesn't render as the glossary says.
+     *
+     * @return list<string>
+     */
+    public function glossaryWarnings(string $locale, Segment $segment, ?string $text): array
+    {
+        if (! $this->config->hasGlossary() || self::loose($text) === null) {
+            return [];
+        }
+
+        $terms = $this->glossaryTerms[$locale] ??= $this->config->getGlossaryTerms($this->record, $this->sourceLocale()->code, $locale);
+        $source = self::plainText($segment->text);
+        $target = mb_strtolower(self::plainText((string) $text));
+        $warnings = [];
+
+        foreach ($terms as $term => $translations) {
+            if (! preg_match('/(?<![\p{L}\p{N}])'.preg_quote($term, '/').'(?![\p{L}\p{N}])/iu', $source)) {
+                continue;
+            }
+
+            if ($translations === false) {
+                if (! str_contains($target, mb_strtolower($term))) {
+                    $warnings[] = __('tipi-filament-translations::editor.glossary.keep', ['term' => $term]);
+                }
+            } elseif ($translations !== [] && ! array_any($translations, fn (string $translation): bool => str_contains($target, mb_strtolower($translation)))) {
+                $warnings[] = __('tipi-filament-translations::editor.glossary.translate', ['term' => $term, 'translations' => '“'.implode('”, “', $translations).'”']);
+            }
+        }
+
+        return $warnings;
+    }
+
+    /**
+     * A text without the editor's tags.
+     */
+    private static function plainText(string $text): string
+    {
+        return (string) preg_replace('#</?[a-z]+[1-9][0-9]*/?>#', '', $text);
+    }
+
+    /**
+     * Write texts of a locale from outside the editor (an import), through
+     * the same path as a save: validated, merged into what is stored now,
+     * published or kept as a draft by the same rules, with the source each
+     * text was translated from.
+     *
+     * @param  array<string, string|null>  $texts  segment key => text
+     * @return bool whether anything stored changed
+     *
+     * @throws AuthorizationException
+     * @throws InvalidTranslation
+     * @throws TranslationConflictException
+     */
+    public function importTexts(string $locale, array $texts): bool
+    {
+        $this->authorizeTranslate($locale);
+
+        $segments = $this->segments($locale);
+        $pending = [];
+
+        foreach ($texts as $key => $text) {
+            if (isset($segments[$key])) {
+                $pending[$locale][$key] = SegmentText::read($segments[$key], $text, $this->placeholders());
+            }
+        }
+
+        if ($pending === []) {
+            return false;
+        }
+
+        $loaded = [$locale => $this->entry($locale)];
+        $changed = $this->within(fn (): array => $this->record->lockTranslationsForUpdate(fn (): array => $this->write($pending, $loaded, [])));
+        $this->flush();
+
+        return $changed !== [];
+    }
+
+    /**
+     * A segment's place for people: the field, where in it, and what kind
+     * of text it is.
+     */
+    public function segmentLabel(Segment $segment): string
+    {
+        $parts = [$this->schema()->label($segment->attribute), ...$segment->context];
+
+        if ($segment->role !== 'text') {
+            $parts[] = __('tipi-filament-translations::editor.roles.'.$segment->role);
+        }
+
+        return implode(' › ', $parts);
     }
 
     /**

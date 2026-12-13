@@ -35,7 +35,9 @@ class WineResource extends Resource
 - [Panel defaults and overrides](#panel-defaults-and-overrides)
 - [Locales and contexts](#locales-and-contexts)
 - [Markets and other dimensions](#markets-and-other-dimensions): positions, inherited values, copying
-- [Status and completeness](#status-and-completeness): what counts, editor, table column, filter, translation states
+- [Status and completeness](#status-and-completeness): what counts, editor, table column, filter, dashboard widget, translation states
+- [Working faster](#working-faster): segment filters, length hints, machine translation, glossary
+- [Translation agencies](#translation-agencies): XLIFF and CSV export and import
 - [Saving](#saving): the editing contract
 - [Concurrent editing](#concurrent-editing): merges, conflicts, guarantees
 - [Validation](#validation)
@@ -479,7 +481,7 @@ Completeness asks whether each source text has a translation; freshness asks whe
 
 ### In the editor
 
-The locale navigation shows each locale's published progress ("4/6"), an outdated clock and validation errors. The panel header shows the published progress ("4 of 6 published"), the drafts' ("Draft: 5 of 6") and whether the locale is outdated or inactive. Each field with a draft says where the draft stands and what readers see meanwhile. Under every segment, whether it is translated, and a **Copy** button for the reference text.
+The locale navigation shows each locale's published progress ("4/6"), an outdated clock and validation errors. Each panel has segment filters (see [Working faster](#working-faster)). The panel header shows the published progress ("4 of 6 published"), the drafts' ("Draft: 5 of 6") and whether the locale is outdated or inactive. Each field with a draft says where the draft stands and what readers see meanwhile. Under every segment, whether it is translated, and a **Copy** button for the reference text.
 
 ### In the table
 
@@ -499,6 +501,21 @@ Statuses count segments, which only the translation form's schema can tell, so t
 
 The cost grows with the number of candidates: fine for the thousands of records an editorial table holds, not for millions. A source locale per record (`sourceLocale(fn ($record) => …)`) skips the source conditions of step 1.
 
+**Markets.** For models whose attributes vary by other dimensions too, the filter has a picker per dimension and filters at that position. Values inherited from other positions can't be told in SQL, so step 1 is skipped: every record is a candidate (but for **Has drafts**). The column follows the filter's position, and its badges open the editor there; `TranslationsColumn::make()->position(['market' => 'russia'])` fixes it instead.
+
+### Dashboard widget
+
+`TranslationProgressWidget` shows, for each translatable resource and each locale the user may translate, how many records are complete and how many outdated. Each count links to the resource's table with the status filter set.
+
+```php
+->widgets([TranslationProgressWidget::class])
+TranslationProgressWidget::make(['resources' => [WineResource::class], 'cacheFor' => 3600])
+```
+
+- **Resources**: the panel's resources using the `Translatable` concern, or `resources`.
+- **Cached**: counting reads every record, so the counts are kept for `cacheFor` seconds (600 by default). **Count again** refreshes them. `php artisan translations:progress --warm` counts from the scheduler, so nobody waits; without `--warm` it prints the counts.
+- **Markets**: a picker per dimension, for models that vary by more than the locale.
+
 ### Translation states
 
 With `HasTranslationStates` on the model, the editor's locale menu offers:
@@ -507,6 +524,84 @@ With `HasTranslationStates` on the model, the editor's locale menu offers:
 - **Change status**, when `tipi.translations.states.status_enum` is configured. Only the enum's cases are accepted.
 
 Publishing a change to a locale clears its manual flag, as Translations does on every save; saving a draft doesn't. The table filter's **Outdated** finds both manually flagged locales and published texts whose source changed.
+
+## Working faster
+
+### Segment filters
+
+Each locale panel has filter buttons with counts: **All**, **Needs work** (missing, outdated, with errors), **Missing**, **Outdated**, **Errors**, and **Glossary** with a glossary. They filter in the browser, by the texts as stored, so filtering costs no request and rows don't vanish while typing. A row with a validation error or a conflict is never hidden. The filter is kept per browser tab, across locales and saves.
+
+### Length hints
+
+Under each plain-text field, a live count: `58 / 60` against the field's `maxLength` (red above it, with *Too long by 4*), or `42 characters · source 38` without one, with *Much longer than the source* or *Much shorter* when it is more than twice or under half a source of over 20 characters. It counts as validation counts (code points of the trimmed text), so the two never disagree, and never blocks. Formatted texts have no limit and no count. `lengthHints(false)` hides them.
+
+### Machine translation
+
+The package calls no service: plug in yours (DeepL, Google, an LLM, an internal one) with a provider:
+
+```php
+use Tipi\Translations\Filament\Contracts\TranslationProvider;
+
+final class DeepLProvider implements TranslationProvider
+{
+    public function translate(array $texts, string $from, string $to): array
+    {
+        $response = Http::withToken(config('services.deepl.key'), 'DeepL-Auth-Key')
+            ->post('https://api.deepl.com/v2/translate', [
+                'text' => $texts,
+                'source_lang' => strtoupper($from),
+                'target_lang' => strtoupper($to),
+                // Keep the editor's tags (<b1>…</b1>, <img3/>) in place.
+                'tag_handling' => 'xml',
+            ])
+            ->throw();
+
+        return array_column($response->json('translations'), 'text');
+    }
+}
+
+$editor->machineTranslation(new DeepLProvider);
+$editor->machineTranslation(fn (array $texts, string $from, string $to): array => ...);
+```
+
+- **Suggest** on each row, and **Suggest for empty fields** in a locale's actions. Suggestions go into the fields as unsaved changes, marked **Suggested** until edited or saved: nothing is saved without the translator.
+- Texts are translated from the language shown beside the target (the source by default), or from the source where it has no text. One call per language, up to 50 texts per call.
+- Texts carry the editor's tags as XML. A suggestion that drops or invents tags fails validation when saved, as a typed text would.
+- A provider that fails (an exception, a timeout) changes nothing; the editor says so, and the exception is reported.
+
+### Glossary
+
+```php
+$editor->glossary(fn (Model $record, string $from, string $to): array => [
+    'Saperavi' => ['საფერავი'],  // must be translated as one of these
+    'qvevri' => false,           // must be kept as is
+]);
+```
+
+When a source text contains a term (whole words, any case) and its translation contains none of the allowed translations (or, for `false`, not the term itself), the row shows a warning, and the **Glossary** filter counts it. Warnings never block saving: glossaries have exceptions (cases, plurals) a check can't know. A `Glossary` implementation (`Tipi\Translations\Filament\Contracts\Glossary`) can read terms from the database. Warnings are checked against the form's texts on each request (switching locales, saving), not while typing.
+
+## Translation agencies
+
+Exchange files for translation agencies and their tools (Trados, memoQ, Phrase, Crowdin):
+
+```php
+->headerActions([ImportTranslationsAction::make()])
+->toolbarActions([ExportTranslationsBulkAction::make()])
+```
+
+**Export** the selected records (`ExportTranslationsBulkAction`), or one record's locale (**Export…** in its actions):
+
+- **XLIFF 1.2**, one file per locale (zipped when there are several; that needs PHP's `zip` extension): a `<group>` per record, a `<trans-unit>` per text, tags as inline `<g>`/`<x>` elements tools protect, the field in a note. **CSV**, one file for every locale, with the tags as the editor writes them.
+- **Only what needs work** (missing and outdated texts), by default.
+- Each text carries fingerprints of its source text and of the translation stored when it was exported.
+- At most `limit()` records at once (500 by default): exports run while the user waits.
+- For models that vary by markets, at a position.
+
+**Import** (`ImportTranslationsAction`) takes the files back and shows a preview (new, changed, unchanged, conflicts, invalid, skipped) before writing anything. Texts are then saved as the editor saves them: validated, published or kept as drafts, recorded as translated from the source they were exported with. Left out and reported:
+
+- texts whose **source text changed** since the export, and texts **changed here** since the export: conflicts;
+- invalid texts (tags, placeholders, length);
+- texts of records outside the table's query, of locales the user can't translate, of positions not offered, of another model.
 
 ## Saving
 
@@ -647,12 +742,14 @@ Supported, and changed only in a new minor version before 1.0 (with an upgrade n
 | Panels | `FilamentTranslationsPlugin` (`make()`, `editor()`) |
 | Editor settings | `TranslationEditor` and its public methods, the enums `EditorLayout`, `EditorPresentation`, `LocaleNavigation` and `TranslationStatus` |
 | Resources | the `Resources\Concerns\Translatable` concern, the `Resources\Pages\TranslateRecord` page and its documented overrides |
-| Actions, tables, forms | `Actions\TranslateAction`, `Tables\Columns\TranslationsColumn`, `Tables\Filters\TranslationStatusFilter` (and its status constants), `Forms\Components\ItemId` |
+| Actions, tables, forms | `Actions\TranslateAction`, `Actions\ExportTranslationsBulkAction`, `Actions\ImportTranslationsAction`, `Tables\Columns\TranslationsColumn`, `Tables\Filters\TranslationStatusFilter` (and its status constants), `Forms\Components\ItemId` |
+| Machine translation, glossary | `Contracts\TranslationProvider`, `Contracts\Glossary`, `MachineTranslation\CallbackProvider` |
+| Widgets, commands | `Widgets\TranslationProgressWidget` (its public properties), the `translations:progress` command |
 | Progress | `Support\TranslationProgress`, `Support\LocaleProgress` (read-only) |
 | Exceptions | `Exceptions\TranslationConflictException` |
 | Views and translations | the `tipi-filament-translations` view and translation namespaces and their publish tags |
 
-Everything marked `@internal` is not: the editor engine (`Editor\*`), the content pipeline (`Content\*`) and `Support\Introspection`.
+Everything marked `@internal` is not: the editor engine (`Editor\*`), the content pipeline (`Content\*`), the exchange formats (`Exchange\*`), `Support\Introspection` and `Support\ProgressReport`.
 
 ## Development
 

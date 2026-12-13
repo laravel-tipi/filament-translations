@@ -9,6 +9,7 @@ use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\Select;
+use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Component;
 use Filament\Schemas\Components\Group;
@@ -16,10 +17,12 @@ use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Support\Str;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 use Tipi\Support\Locale;
 use Tipi\Translations\Exceptions\TranslationLockException;
 use Tipi\Translations\Filament\Actions\TranslateAction;
 use Tipi\Translations\Filament\Editor\RecordEditor;
+use Tipi\Translations\Filament\Exchange\TranslationExchange;
 use Tipi\Translations\Filament\Support\LocaleProgress;
 use Tipi\Translations\Models\TranslationState;
 
@@ -103,7 +106,16 @@ final class LocalePanel extends Component
         $code = $this->locale->code;
         $panel = $this;
 
-        $actions = [$this->copyAction()];
+        $actions = [$this->copyAction(), $this->exportAction()];
+
+        if ($editor->config->getMachineTranslation() !== null) {
+            $actions[] = Action::make('suggestEmpty')
+                ->label(__('tipi-filament-translations::editor.suggest.empty'))
+                ->icon(Heroicon::OutlinedSparkles)
+                ->authorize(fn (): bool => $editor->canSuggest($code))
+                ->visible(fn (): bool => $panel->hasSegments())
+                ->action(fn () => RecordEditor::notifySuggested($editor->suggest($panel->getRootContainer(), $code)));
+        }
 
         if ($editor->supportsStates()) {
             $actions[] = Action::make('markCurrent')
@@ -257,6 +269,57 @@ final class LocalePanel extends Component
             });
     }
 
+    /**
+     * Export this record's locale for a translation tool.
+     */
+    private function exportAction(): Action
+    {
+        $editor = $this->editor;
+        $code = $this->locale->code;
+        $panel = $this;
+
+        return Action::make('exportTranslation')
+            ->label(__('tipi-filament-translations::editor.exchange.export_locale'))
+            ->icon(Heroicon::OutlinedArrowDownTray)
+            ->authorize(fn (): bool => $editor->canTranslate($code))
+            ->visible(fn (): bool => $panel->hasSegments())
+            ->modalHeading(fn (): string => __('tipi-filament-translations::editor.exchange.export_locale_heading', ['locale' => $this->locale->name]))
+            ->modalSubmitActionLabel(__('tipi-filament-translations::editor.exchange.export_submit'))
+            ->modalWidth('md')
+            ->fillForm(['format' => TranslationExchange::XLIFF, 'only_needs_work' => true])
+            ->schema([
+                Radio::make('format')
+                    ->label(__('tipi-filament-translations::editor.exchange.format'))
+                    ->options([
+                        TranslationExchange::XLIFF => __('tipi-filament-translations::editor.exchange.xliff'),
+                        TranslationExchange::CSV => __('tipi-filament-translations::editor.exchange.csv'),
+                    ])
+                    ->required(),
+                Toggle::make('only_needs_work')
+                    ->label(__('tipi-filament-translations::editor.exchange.only_needs_work')),
+            ])
+            ->action(function (array $data) use ($editor, $code): ?StreamedResponse {
+                $units = (new TranslationExchange($editor->config))->export(
+                    [$editor->record],
+                    [$code],
+                    $editor->dimensions() === [] ? [] : $editor->position(),
+                    (bool) ($data['only_needs_work'] ?? true),
+                );
+
+                if ($units === []) {
+                    Notification::make()->warning()->title(__('tipi-filament-translations::editor.exchange.nothing_to_export'))->send();
+
+                    return null;
+                }
+
+                return TranslationExchange::download(
+                    $units,
+                    ($data['format'] ?? null) === TranslationExchange::CSV ? TranslationExchange::CSV : TranslationExchange::XLIFF,
+                    Str::kebab(class_basename($editor->record)).'-'.$editor->record->getKey(),
+                );
+            });
+    }
+
     private function notify(string $title): void
     {
         Notification::make()->success()->title($title)->send();
@@ -301,6 +364,46 @@ final class LocalePanel extends Component
     public function getSourceLocale(): Locale
     {
         return $this->editor->sourceLocale();
+    }
+
+    /**
+     * How many segments each filter shows: all, needs work, missing,
+     * outdated and errors.
+     *
+     * @return array{all: int, needs-work: int, missing: int, outdated: int, errors: int, glossary?: int}
+     */
+    public function getFilterCounts(): array
+    {
+        $code = $this->locale->code;
+        $root = $this->getRootContainer();
+        $prefix = (filled($root->getStatePath()) ? $root->getStatePath().'.' : '').RecordEditor::TRANSLATIONS.'.'.$code.'.';
+        $errors = $this->getLivewire()->getErrorBag();
+        $conflicts = $this->editor->conflicts($root->getRawState(), $code)['segments'];
+        $counts = ['all' => 0, 'needs-work' => 0, 'missing' => 0, 'outdated' => 0, 'errors' => 0];
+        $glossary = $this->editor->config->hasGlossary();
+        $texts = data_get($root->getRawState(), RecordEditor::TRANSLATIONS.'.'.$code);
+
+        if ($glossary) {
+            $counts['glossary'] = 0;
+        }
+
+        foreach ($this->editor->segments($code) as $key => $segment) {
+            $status = $this->editor->segmentStatus($code, $segment);
+            $problems = isset($conflicts[$key]) || $errors->has($prefix.$key);
+
+            $counts['all']++;
+            $counts['needs-work'] += (int) ($problems || RecordEditor::needsWork($status));
+            $counts['missing'] += (int) ($status === 'missing');
+            $counts['outdated'] += (int) in_array($status, ['outdated', 'inherited-outdated'], true);
+            $counts['errors'] += (int) $problems;
+
+            if ($glossary) {
+                $text = is_array($texts) && is_string($texts[$key] ?? null) ? $texts[$key] : null;
+                $counts['glossary'] += (int) ($this->editor->glossaryWarnings($code, $segment, $text) !== []);
+            }
+        }
+
+        return $counts;
     }
 
     public function hasSegments(): bool

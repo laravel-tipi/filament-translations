@@ -10,9 +10,12 @@ use Filament\Resources\Resource;
 use Illuminate\Database\Eloquent\Model;
 use LogicException;
 use Tipi\Translations\Filament\Content\SegmentText;
+use Tipi\Translations\Filament\Contracts\Glossary;
+use Tipi\Translations\Filament\Contracts\TranslationProvider;
 use Tipi\Translations\Filament\Enums\EditorLayout;
 use Tipi\Translations\Filament\Enums\EditorPresentation;
 use Tipi\Translations\Filament\Enums\LocaleNavigation;
+use Tipi\Translations\Filament\MachineTranslation\CallbackProvider;
 
 /**
  * How a record's translations are edited: where the editor opens
@@ -77,6 +80,12 @@ final class TranslationEditor
      * @var bool|Closure(Model, string): bool
      */
     private bool|Closure $partialPublishing = false;
+
+    private bool $lengthHints = true;
+
+    private ?TranslationProvider $machineTranslation = null;
+
+    private Glossary|Closure|null $glossary = null;
 
     /**
      * @var array<string, array<string, string>|Closure>
@@ -321,6 +330,92 @@ final class TranslationEditor
         $this->partialPublishing = $condition;
 
         return $this;
+    }
+
+    /**
+     * Show a live character count under plain-text fields: against the
+     * field's maximum length, or beside the source's length, with a hint
+     * when a translation is much longer or shorter than its source. On by
+     * default; hints never block saving.
+     */
+    public function lengthHints(bool $condition = true): self
+    {
+        $this->lengthHints = $condition;
+
+        return $this;
+    }
+
+    public function hasLengthHints(): bool
+    {
+        return $this->lengthHints;
+    }
+
+    /**
+     * Suggest translations with a machine translation provider: Suggest
+     * on each row, Suggest for empty fields in a locale's actions.
+     * Suggestions go into the fields as unsaved changes, marked until
+     * edited or saved; nothing is saved without the translator.
+     *
+     *     $editor->machineTranslation(new DeepLProvider(config('services.deepl.key')));
+     *     $editor->machineTranslation(fn (array $texts, string $from, string $to): array => ...);
+     *
+     * @param  TranslationProvider|(Closure(list<string>, string, string): list<string|null>)|null  $provider
+     */
+    public function machineTranslation(TranslationProvider|Closure|null $provider): self
+    {
+        $this->machineTranslation = $provider instanceof Closure ? new CallbackProvider($provider) : $provider;
+
+        return $this;
+    }
+
+    public function getMachineTranslation(): ?TranslationProvider
+    {
+        return $this->machineTranslation;
+    }
+
+    /**
+     * The terms translations must keep, checked as warnings: term => its
+     * allowed translations, or false to keep it as is.
+     *
+     *     $editor->glossary(fn (Model $record, string $from, string $to): array => [
+     *         'Saperavi' => ['საფერავი'],
+     *         'qvevri' => false,
+     *     ]);
+     *
+     * @param  Glossary|(Closure(Model, string, string): array<string, list<string>|false>)|null  $glossary
+     */
+    public function glossary(Glossary|Closure|null $glossary): self
+    {
+        $this->glossary = $glossary;
+
+        return $this;
+    }
+
+    public function hasGlossary(): bool
+    {
+        return $this->glossary !== null;
+    }
+
+    /**
+     * @return array<string, list<string>|false>
+     */
+    public function getGlossaryTerms(Model $record, string $from, string $to): array
+    {
+        $terms = match (true) {
+            $this->glossary instanceof Glossary => $this->glossary->terms($record, $from, $to),
+            $this->glossary instanceof Closure => ($this->glossary)($record, $from, $to),
+            default => [],
+        };
+
+        $normalized = [];
+
+        foreach ((array) $terms as $term => $translations) {
+            if (is_string($term) && trim($term) !== '') {
+                $normalized[$term] = $translations === false ? false : array_values(array_filter(array_map(strval(...), (array) $translations), fn (string $text): bool => trim($text) !== ''));
+            }
+        }
+
+        return $normalized;
     }
 
     /**
