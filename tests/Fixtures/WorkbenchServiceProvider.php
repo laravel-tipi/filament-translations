@@ -6,6 +6,7 @@ namespace Tipi\Translations\Filament\Tests\Fixtures;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\ServiceProvider;
+use Tipi\Translations\Filament\Enums\ReviewStatus;
 use Tipi\Translations\Filament\Tests\Fixtures\Models\User;
 use Tipi\Translations\Filament\TranslationEditor;
 
@@ -43,11 +44,18 @@ final class WorkbenchServiceProvider extends ServiceProvider
         $config->set('tipi.content-dimensions.shared.register_schema', true);
         $config->set('tipi.content-dimensions.dimensions', [Dimensions\MarketDimension::class]);
         $config->set('tipi.translations.states.register_schema', true);
+        // Review and assignment: the package's status enum and tables;
+        // database notifications are sent at once.
+        $config->set('tipi.translations.states.status_enum', ReviewStatus::class);
+        $config->set('tipi.filament-translations.workflow.tables', true);
+        $config->set('queue.default', 'sync');
         $config->set('tipi.db-schema.discover', [dirname(__DIR__).'/Fixtures/Schemas' => 'Tipi\\Translations\\Filament\\Tests\\Fixtures\\Schemas']);
 
         // To try the editor's suggestions and glossary: a pseudo
-        // translation that keeps the tags, and a few terms.
+        // translation that keeps the tags, and a few terms. Wines and
+        // bottles require review (their policies define reviewTranslation).
         EditorSettings::$panel = fn (TranslationEditor $editor): TranslationEditor => $editor
+            ->requireReview()
             ->machineTranslation(fn (array $texts, string $from, string $to): array => array_map(
                 fn (string $text): string => '['.$to.'] '.$text,
                 $texts,

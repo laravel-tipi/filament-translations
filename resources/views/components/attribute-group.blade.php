@@ -86,7 +86,7 @@
                 {{ $draft['readers'] }}
             </p>
 
-            @if ($draft['status'] === 'ready')
+            @if ($draft['status'] === 'ready' && ! $isUnderReview())
                 @if ($isPublishRequested())
                     <p>{{ __('tipi-filament-translations::editor.attribute.publish_requested') }}</p>
                 @else

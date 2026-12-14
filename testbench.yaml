@@ -1,5 +1,6 @@
 # vendor/bin/testbench workbench:build && vendor/bin/testbench serve
-# Sign in at /admin/login as editor@example.com / password.
+# Sign in at /admin/login as editor@example.com (reviews) or
+# translator@example.com, both with the password "password".
 laravel: '@testbench'
 
 providers:

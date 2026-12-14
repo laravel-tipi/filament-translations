@@ -17,6 +17,7 @@ use Filament\Support\SupportServiceProvider;
 use Filament\Tables\TablesServiceProvider;
 use Filament\Widgets\WidgetsServiceProvider;
 use Illuminate\Filesystem\Filesystem;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\File;
 use InvalidArgumentException;
 use Livewire\ComponentHookRegistry;
@@ -95,9 +96,11 @@ abstract class TestCase extends Orchestra
     ];
 
     /**
-     * Options below tipi.translations, by dotted key, on top of both
+     * Options below tipi.translations, by dotted key, on top of the
      * package tables enabled. "shared.*" options are content-dimensions'
-     * (tipi.content-dimensions.shared). Change them with useTranslations().
+     * (tipi.content-dimensions.shared), "workflow.*" this package's
+     * (tipi.filament-translations.workflow). Change them with
+     * useTranslations().
      *
      * @var array<string, mixed>
      */
@@ -144,6 +147,8 @@ abstract class TestCase extends Orchestra
         $config->set('auth.providers.users.model', User::class);
         // The database holds the tables of the packages and fixtures only.
         $config->set('cache.default', 'array');
+        // Database notifications are queued: sent at once.
+        $config->set('queue.default', 'sync');
         $config->set('session.driver', 'array');
         $config->set('database.default', 'testing');
         $config->set('database.connections.testing', self::connection('testing'));
@@ -175,10 +180,15 @@ abstract class TestCase extends Orchestra
         // Bottles vary by market too.
         $config->set('tipi.content-dimensions.dimensions', [MarketDimension::class]);
 
-        // Both package tables, which the fixture models use, are opt-in:
-        // the shared table is content-dimensions'.
-        foreach (['shared.register_schema' => true, 'states.register_schema' => true, ...$this->translations] as $option => $value) {
-            $config->set(str_starts_with($option, 'shared.') ? "tipi.content-dimensions.{$option}" : "tipi.translations.{$option}", $value);
+        // The package tables, which the fixture models use, are opt-in:
+        // the shared table is content-dimensions', the workflow tables
+        // (assignments, reviews) this package's.
+        foreach (['shared.register_schema' => true, 'states.register_schema' => true, 'workflow.tables' => true, ...$this->translations] as $option => $value) {
+            $config->set(match (true) {
+                str_starts_with($option, 'shared.') => "tipi.content-dimensions.{$option}",
+                str_starts_with($option, 'workflow.') => "tipi.filament-translations.{$option}",
+                default => "tipi.translations.{$option}",
+            }, $value);
         }
 
         // DB Schema generates the migrations into a directory of this
@@ -258,7 +268,8 @@ abstract class TestCase extends Orchestra
         $directory = $this->schemaDirectory();
 
         if (! isset(self::$generated[$directory])) {
-            $this->artisan('schema:generate', ['--no-interaction' => true])->assertSuccessful();
+            // The command's output tells why it failed.
+            $this->assertSame(0, Artisan::call('schema:generate', ['--no-interaction' => true]), Artisan::output());
 
             self::$generated[$directory] = "{$directory}/migrations";
         }

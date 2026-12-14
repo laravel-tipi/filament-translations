@@ -45,6 +45,10 @@
                     >
                         {{ strtoupper($progress->locale->code) }}
                     </x-filament::badge>
+
+                    @foreach ($item['assignees'] as $assignee)
+                        <span class="fi-tipi-tr-initials" title="{{ $assignee['name'] }}" data-assignee-initials>{{ $assignee['initials'] }}</span>
+                    @endforeach
                 </li>
             @endforeach
         </ul>

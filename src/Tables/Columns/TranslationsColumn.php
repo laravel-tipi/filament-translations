@@ -6,6 +6,8 @@ namespace Tipi\Translations\Filament\Tables\Columns;
 
 use Closure;
 use Filament\Tables\Columns\Column;
+use Illuminate\Contracts\Pagination\CursorPaginator;
+use Illuminate\Contracts\Pagination\Paginator;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
@@ -17,6 +19,8 @@ use Tipi\Translations\Filament\Support\Introspection;
 use Tipi\Translations\Filament\Support\LocaleProgress;
 use Tipi\Translations\Filament\Tables\Filters\TranslationStatusFilter;
 use Tipi\Translations\Filament\TranslationEditor;
+use Tipi\Translations\Filament\Workflow\Models\TranslationAssignment;
+use Tipi\Translations\Filament\Workflow\TranslationWorkflow;
 
 /**
  * Each locale's translation progress for a record, as compact badges that
@@ -45,6 +49,18 @@ class TranslationsColumn extends Column
      * @var array<string, string>|Closure|null
      */
     protected array|Closure|null $position = null;
+
+    /**
+     * Assignments by record key and locale, and the keys read.
+     *
+     * @var array<string, array<string, list<TranslationAssignment>>>
+     */
+    protected array $assignments = [];
+
+    /**
+     * @var array<string, true>
+     */
+    protected array $assignmentsRead = [];
 
     public static function make(?string $name = 'translations'): static
     {
@@ -139,7 +155,7 @@ class TranslationsColumn extends Column
     }
 
     /**
-     * @return list<array{progress: LocaleProgress, href: string|null, click: string|null}>
+     * @return list<array{progress: LocaleProgress, href: string|null, click: string|null, assignees: list<array{name: string, initials: string}>}>
      */
     public function getItems(): array
     {
@@ -150,14 +166,51 @@ class TranslationsColumn extends Column
         }
 
         $editor = $this->getRecordEditor($record);
+        $assignments = $this->getAssignments($record);
 
         return $editor->progress()->all()
             ->map(fn (LocaleProgress $progress): array => [
                 'progress' => $progress,
                 ...$this->getLink($record, $progress->locale->code),
+                'assignees' => array_map(function (TranslationAssignment $assignment): array {
+                    $name = TranslationWorkflow::userName($assignment->assignee);
+
+                    return ['name' => $name, 'initials' => TranslationWorkflow::initials($name)];
+                }, $assignments[$progress->locale->code] ?? []),
             ])
             ->values()
             ->all();
+    }
+
+    /**
+     * The record's assignments by locale, read for the table's page of
+     * records at once (workflow tables only).
+     *
+     * @return array<string, list<TranslationAssignment>>
+     */
+    protected function getAssignments(Model $record): array
+    {
+        if (! TranslationWorkflow::usesTables()) {
+            return [];
+        }
+
+        $key = (string) $record->getKey();
+
+        if (! isset($this->assignmentsRead[$key])) {
+            // The table's page of records at once, with this record.
+            $records = $this->assignmentsRead === [] ? $this->getTable()->getRecords() : [];
+            $keys = collect($records instanceof Paginator || $records instanceof CursorPaginator ? $records->items() : $records)
+                ->map(fn (Model $record): string => (string) $record->getKey())
+                ->push($key)
+                ->unique()
+                ->values()
+                ->all();
+
+            $this->assignments += TranslationWorkflow::assignmentsOf($record, $keys);
+            $this->assignmentsRead += array_fill_keys($keys, true);
+        }
+
+        return $this->assignments[(string) $record->getKey()] ?? [];
     }
 
     /**

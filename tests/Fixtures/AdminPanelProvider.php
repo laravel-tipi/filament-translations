@@ -38,6 +38,7 @@ final class AdminPanelProvider extends PanelProvider
             ->persistentMiddleware([UseLocaleContext::class])
             ->authMiddleware(PanelMiddleware::auth())
             ->unsavedChangesAlerts()
+            ->databaseNotifications()
             ->plugin(
                 FilamentTranslationsPlugin::make()
                     ->editor(fn (TranslationEditor $editor): TranslationEditor => EditorSettings::apply(EditorSettings::$panel, $editor)),

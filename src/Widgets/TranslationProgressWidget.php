@@ -13,6 +13,8 @@ use Tipi\Translations\Filament\Editor\RecordEditor;
 use Tipi\Translations\Filament\Support\Introspection;
 use Tipi\Translations\Filament\Support\ProgressReport;
 use Tipi\Translations\Filament\Tables\Filters\TranslationStatusFilter;
+use Tipi\Translations\Filament\Workflow\TranslationWorkflow;
+use Tipi\Translations\Filament\Workflow\WorkflowConfig;
 
 /**
  * Translation progress across resources: for each resource and target
@@ -101,6 +103,62 @@ class TranslationProgressWidget extends Widget
         $this->fresh = false;
 
         return $rows;
+    }
+
+    /**
+     * The current user's assignments in the widget's resources, soonest
+     * due first, or null without the workflow tables.
+     *
+     * @return list<array{record: string, resource: string, locale: string, due: string|null, overdue: bool, url: string|null}>|null
+     */
+    public function getMyAssignments(int $limit = 10): ?array
+    {
+        $user = TranslationWorkflow::currentUser();
+
+        if (! TranslationWorkflow::usesTables() || $user === null) {
+            return null;
+        }
+
+        $resources = [];
+
+        foreach ($this->getResources() as $resource) {
+            $resources[(new ($resource::getModel()))->getMorphClass()] ??= $resource;
+        }
+
+        $model = WorkflowConfig::current()->assignmentModel;
+        $items = [];
+
+        $assignments = $model::query()
+            ->where('assignee_id', $model::userKey($user))
+            ->whereIn('translatable_type', array_keys($resources))
+            ->with('translatable')
+            ->orderByRaw('due_at is null')
+            ->orderBy('due_at')
+            ->orderBy('id')
+            ->limit($limit)
+            ->get();
+
+        foreach ($assignments as $assignment) {
+            $record = $assignment->translatable;
+            $resource = $resources[$assignment->translatable_type] ?? null;
+
+            if (! $record instanceof Model || $resource === null) {
+                continue;
+            }
+
+            $title = $resource::getRecordTitle($record);
+
+            $items[] = [
+                'record' => filled($title) ? strip_tags((string) $title) : (string) $record->getKey(),
+                'resource' => $resource::getTitleCaseModelLabel(),
+                'locale' => $this->getModelEditor($resource)->locales()->get($assignment->locale_code)?->name ?? $assignment->locale_code,
+                'due' => $assignment->due_at?->isoFormat('ll'),
+                'overdue' => $assignment->isOverdue(),
+                'url' => TranslationWorkflow::editorUrl($resource, $record, $assignment->locale_code),
+            ];
+        }
+
+        return $items;
     }
 
     /**

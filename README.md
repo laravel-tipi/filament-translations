@@ -38,6 +38,7 @@ class WineResource extends Resource
 - [Status and completeness](#status-and-completeness): what counts, editor, table column, filter, dashboard widget, translation states
 - [Working faster](#working-faster): segment filters, length hints, machine translation, glossary
 - [Translation agencies](#translation-agencies): XLIFF and CSV export and import
+- [Review and assignment](#review-and-assignment): drafts until approved, who translates what, notifications
 - [Saving](#saving): the editing contract
 - [Concurrent editing](#concurrent-editing): merges, conflicts, guarantees
 - [Validation](#validation)
@@ -64,7 +65,7 @@ php artisan filament:assets
 
 The service provider is discovered automatically. The plugin is optional: register it only to set [panel defaults](#panel-defaults-and-overrides).
 
-The package has no configuration file, publishes no migrations and declares no tables. Translations, content-dimensions and Localization own theirs: create them as their READMEs describe, with [DB Schema](https://github.com/laravel-tipi/db-schema). Translation states and the shared table are opt-in:
+The package publishes no migrations. Translations, content-dimensions and Localization own most tables: create them as their READMEs describe, with [DB Schema](https://github.com/laravel-tipi/db-schema). Translation states, the shared table and this package's workflow tables are opt-in:
 
 ```php
 // config/tipi/translations.php
@@ -72,6 +73,9 @@ The package has no configuration file, publishes no migrations and declares no t
 
 // config/tipi/content-dimensions.php
 'shared' => ['register_schema' => true],   // HasSharedTableTranslations only
+
+// config/tipi/filament-translations.php (php artisan vendor:publish --tag=tipi-filament-translations-config)
+'workflow' => ['tables' => true],          // assignments and review history (see Review and assignment)
 ```
 
 ```bash
@@ -521,7 +525,7 @@ TranslationProgressWidget::make(['resources' => [WineResource::class], 'cacheFor
 With `HasTranslationStates` on the model, the editor's locale menu offers:
 
 - **Mark as outdated** (a manual flag, e.g. after a change of meaning that isn't in the text) and **Mark as up to date** (clears the flag and confirms every translated text against the current source);
-- **Change status**, when `tipi.translations.states.status_enum` is configured. Only the enum's cases are accepted.
+- **Change status**, when `tipi.translations.states.status_enum` is configured. Only the enum's cases are accepted. Under [review](#review), review sets the status instead.
 
 Publishing a change to a locale clears its manual flag, as Translations does on every save; saving a draft doesn't. The table filter's **Outdated** finds both manually flagged locales and published texts whose source changed.
 
@@ -603,6 +607,82 @@ Exchange files for translation agencies and their tools (Trados, memoQ, Phrase, 
 - invalid texts (tags, placeholders, length);
 - texts of records outside the table's query, of locales the user can't translate, of positions not offered, of another model.
 
+## Review and assignment
+
+### Review
+
+```php
+$editor->requireReview();                                   // or fn (Wine $wine): bool => $wine->is_featured
+```
+
+```php
+// config/tipi/translations.php
+'states' => ['register_schema' => true, 'status_enum' => \Tipi\Translations\Filament\Enums\ReviewStatus::class],
+```
+
+```php
+class WinePolicy
+{
+    public function reviewTranslation(User $user, Wine $wine, string $locale): bool
+    {
+        return $user->hasRole('reviewer');
+    }
+}
+```
+
+With review, translations are published only when a reviewer approves them:
+
+- **Every save is a draft**, reviewers' own included, and so are imports. Readers keep seeing what is published. Clearing a field discards its draft; the published text stays (removing it is **Delete translation**).
+- **Submit for review** (a locale's menu, for translators, with an optional comment) sets the locale **In review**.
+- **Approve** (reviewers) publishes the locale's drafts **at every position** (every market), by the usual rules: complete drafts are published, [partially](#partial-publishing) when that is on; incomplete drafts, or drafts that would show readers outdated texts, stay drafts, and the notification names them. The locale is then **Approved**. Approving needs the form saved: it covers what is saved.
+- **Request changes** (reviewers, with a required comment) sets **Changes requested**. The translator sees the comment above the locale's texts, and submits again.
+- A save that changes an approved locale makes it a **Draft** again. In review and changes requested stay as they are.
+
+Reviewers see, under each text that changed, the published text with the changes marked (removed words struck through, added ones highlighted), and a **Changes** filter. The status, who did what when, the latest comment and where the drafts are (which markets) are shown at the top of the locale.
+
+- **Statuses** are the locale's, in every market (Translations' states are per locale). `Enums\ReviewStatus` (Draft, In review, Changes requested, Approved) works as it is; an application with its own status enum maps its cases:
+
+  ```php
+  $editor->reviewStatuses(inReview: Status::Review, approved: Status::Live, draft: Status::Wip);   // changesRequested: optional
+  ```
+
+- **Needs** `HasTranslationStates`, a status enum, and the `reviewTranslation` ability. Without the ability defined, review is off, even with `requireReview()`. Missing states or statuses fail with a message saying what to configure.
+- **Reviewers are notified** of submissions when `reviewers()` names them: `$editor->reviewers(fn (Wine $wine, string $locale) => User::role('reviewer')->get())`.
+
+### Assignment
+
+With the workflow tables (`'workflow' => ['tables' => true]`), translators can be assigned locales of records:
+
+- **Assign…** in a locale's menu: assignees, a due date, a comment. It opens with the current assignees, and saving replaces them.
+- **Assign translations** (`AssignTranslationsBulkAction`), for many records and locales at once: it adds assignees and keeps the others.
+- **Where they show**: above the locale's texts, as initials on the column's locale badges (one query per table page), in the **Assigned to me** filter (`TranslationAssignmentFilter`), and in the widget's **My assignments** (soonest due first, overdue marked).
+- **They end** when the locale is approved, when someone assigns others instead, or when the assignee chooses **Mark done**. Nothing ends them silently.
+- **Who assigns**: an `assignTranslation` ability (record, locale); without it, whoever may edit the record. **Who can be assigned**: `assignableUsers()`, by default every user of the user model, searched by name and email:
+
+  ```php
+  $editor->assignableUsers(fn (Wine $wine, ?string $locale) => User::where('team', 'translators'), searchColumns: ['name']);
+  ```
+
+### History, notifications and events
+
+- **History**: with the workflow tables, each submission, approval and request for changes is kept (`translation_reviews`) with its user and comment; the editor shows the latest ones.
+- **Notifications**: Filament database notifications, when the panel has `databaseNotifications()`. Assignees are notified when assigned; `reviewers()` on submission; the submitter and the assignees on approval and requested changes. Nobody is notified of their own steps. They are queued like any Laravel notification.
+- **Events**: `Events\TranslationSubmitted`, `TranslationApproved`, `TranslationChangesRequested` (record, locale, user, comment) and `TranslationAssigned` (record, assignment, assigned by), for email, chat and the like.
+
+### The tables
+
+```php
+// config/tipi/filament-translations.php
+'workflow' => [
+    'tables' => true,
+    'assignment_model' => TranslationAssignment::class,   // extend them for another table or connection
+    'review_model' => TranslationReview::class,
+    'user_model' => null,                                 // the auth provider's
+],
+```
+
+`translation_assignments` and `translation_reviews` are declared with DB Schema (`php artisan schema:generate`), like Translations' states table. Their `translatable_id` follows Translations' `polymorphic.key_type`; user ids are stored as strings, so any user key works.
+
 ## Saving
 
 The editing contract, the same in every presentation and layout:
@@ -611,7 +691,7 @@ The editing contract, the same in every presentation and layout:
 2. **Locales load when opened.** Switching locales loads the new one and keeps unsaved texts in the others.
 3. **One save for every changed locale.** **Save** checks and writes every opened locale with changed segments, in one locked transaction. Locales only looked at are neither checked nor saved. The source, other locales and attributes outside the form are never written.
 4. **Structure from the source.** Each changed attribute is rebuilt from the source's current structure with the translated texts, and checked.
-5. **Published when complete and current.** A field with every text translated, and no outdated text readers don't see already, is published and its draft forgotten; otherwise it is saved as a draft (see [Drafts and publishing](#drafts-and-publishing)). With [partial publishing](#partial-publishing), each text and complete document that may be published is, and the rest is a draft. The editor never stores empty strings, the source's text or a document with gaps in a published value.
+5. **Published when complete and current**, or, [under review](#review-and-assignment), when a reviewer approves it. A field with every text translated, and no outdated text readers don't see already, is published and its draft forgotten; otherwise it is saved as a draft (see [Drafts and publishing](#drafts-and-publishing)). With [partial publishing](#partial-publishing), each text and complete document that may be published is, and the rest is a draft. The editor never stores empty strings, the source's text or a document with gaps in a published value.
 6. **Problems keep your input.** A refused text is marked at its segment with the reason; the navigation marks locales with errors.
 
 On the page, leaving with unsaved changes asks for confirmation (with the panel's `unsavedChangesAlerts()`); switching locales or the reference isn't a change.
@@ -672,6 +752,8 @@ class WinePolicy
 
 Without `translate`, translating requires the resource's edit permission (`canEdit()`, usually `update`).
 
+`reviewTranslation` (record, locale) decides who approves and requests changes, and turns [review](#review) on; `assignTranslation` (record, locale) who assigns, defaulting to the edit permission.
+
 When attributes vary by other dimensions too ([Markets and other dimensions](#markets-and-other-dimensions)), both abilities also receive the position, as a content-dimensions `Coordinate`, so translators can be limited to markets. Policies that don't declare it keep working:
 
 ```php
@@ -689,7 +771,7 @@ public function translate(User $user, Wine $wine, string $locale, ?Coordinate $p
 
 ## Configuration and performance
 
-Everything is configured per panel, resource or action: there is no global configuration. Registering the plugin, the resources and the pages reads nothing of Translations or Localization; the editor resolves Localization's registry and contexts when it is first used on a panel page, once per request. Requests outside Filament panels load and query nothing of this package (tested in a real application, with `config:cache` and `route:cache`).
+Everything is configured per panel, resource or action; the configuration file covers only the [workflow tables](#the-tables). Registering the plugin, the resources and the pages reads nothing of Translations or Localization; the editor resolves Localization's registry and contexts when it is first used on a panel page, once per request. Requests outside Filament panels load and query nothing of this package (tested in a real application, with `config:cache` and `route:cache`).
 
 The column and the filter eager-load translations and, with `HasTranslationStates`, translation states: a table costs the same queries for any number of rows, and so does filtering. Opening the editor, switching locales and saving cost the same queries for a few texts as for many. The form is read once per table, not once per row.
 
@@ -742,14 +824,15 @@ Supported, and changed only in a new minor version before 1.0 (with an upgrade n
 | Panels | `FilamentTranslationsPlugin` (`make()`, `editor()`) |
 | Editor settings | `TranslationEditor` and its public methods, the enums `EditorLayout`, `EditorPresentation`, `LocaleNavigation` and `TranslationStatus` |
 | Resources | the `Resources\Concerns\Translatable` concern, the `Resources\Pages\TranslateRecord` page and its documented overrides |
-| Actions, tables, forms | `Actions\TranslateAction`, `Actions\ExportTranslationsBulkAction`, `Actions\ImportTranslationsAction`, `Tables\Columns\TranslationsColumn`, `Tables\Filters\TranslationStatusFilter` (and its status constants), `Forms\Components\ItemId` |
+| Actions, tables, forms | `Actions\TranslateAction`, `Actions\ExportTranslationsBulkAction`, `Actions\ImportTranslationsAction`, `Actions\AssignTranslationsBulkAction`, `Tables\Columns\TranslationsColumn`, `Tables\Filters\TranslationStatusFilter` (and its status constants), `Tables\Filters\TranslationAssignmentFilter`, `Forms\Components\ItemId` |
+| Review and assignment | `Enums\ReviewStatus`, `Workflow\ReviewStatuses`, `Workflow\TranslationWorkflow`, `Workflow\WorkflowConfig`, the models `Workflow\Models\TranslationAssignment` and `TranslationReview`, the schemas in `Workflow\Schemas` (except `WorkflowTables`), the events in `Events` |
 | Machine translation, glossary | `Contracts\TranslationProvider`, `Contracts\Glossary`, `MachineTranslation\CallbackProvider` |
 | Widgets, commands | `Widgets\TranslationProgressWidget` (its public properties), the `translations:progress` command |
 | Progress | `Support\TranslationProgress`, `Support\LocaleProgress` (read-only) |
 | Exceptions | `Exceptions\TranslationConflictException` |
 | Views and translations | the `tipi-filament-translations` view and translation namespaces and their publish tags |
 
-Everything marked `@internal` is not: the editor engine (`Editor\*`), the content pipeline (`Content\*`), the exchange formats (`Exchange\*`), `Support\Introspection` and `Support\ProgressReport`.
+Everything marked `@internal` is not: the editor engine (`Editor\*`), the content pipeline (`Content\*`), the exchange formats (`Exchange\*`), `Support\Introspection`, `Support\ProgressReport`, `Support\WordDiff`, `Workflow\AssigneeFields` and `Workflow\Schemas\WorkflowTables`.
 
 ## Development
 

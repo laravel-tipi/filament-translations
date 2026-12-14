@@ -8,13 +8,17 @@ use Filament\Support\Assets\Css;
 use Filament\Support\Facades\FilamentAsset;
 use Spatie\LaravelPackageTools\Package;
 use Spatie\LaravelPackageTools\PackageServiceProvider;
+use Tipi\DbSchema\SchemaRegistry;
+use Tipi\Translations\Config\PolymorphicConfig;
 use Tipi\Translations\Filament\Commands\TranslationProgressCommand;
+use Tipi\Translations\Filament\Workflow\Schemas\WorkflowTables;
+use Tipi\Translations\Filament\Workflow\WorkflowConfig;
 
 /**
- * The package has no configuration of its own: editor settings belong to
- * a panel (FilamentTranslationsPlugin), a resource (Translatable) or an
- * action (TranslateAction), and storage belongs to Translations and
- * Localization.
+ * The package's configuration covers its own tables only (workflow):
+ * editor settings belong to a panel (FilamentTranslationsPlugin), a
+ * resource (Translatable) or an action (TranslateAction), and the other
+ * storage belongs to Translations and Localization.
  *
  * Nothing here resolves a Localization or Translations service, so
  * requests outside Filament panels never load or query anything of this
@@ -32,8 +36,22 @@ final class FilamentTranslationsServiceProvider extends PackageServiceProvider
         $package
             ->name(self::NAMESPACE)
             ->hasViews()
+            ->hasConfigFile('tipi/filament-translations')
             ->hasTranslations()
             ->hasCommand(TranslationProgressCommand::class);
+    }
+
+    public function packageRegistered(): void
+    {
+        // The workflow tables, registered with DB Schema when one of its
+        // commands resolves the registry; ordinary requests never run this.
+        $this->callAfterResolving(SchemaRegistry::class, static function (SchemaRegistry $registry): void {
+            if (WorkflowConfig::current()->tables) {
+                foreach (WorkflowTables::schemas(resolve(PolymorphicConfig::class)->resolvedKeyType()) as $schema) {
+                    $registry->register($schema);
+                }
+            }
+        });
     }
 
     public function packageBooted(): void

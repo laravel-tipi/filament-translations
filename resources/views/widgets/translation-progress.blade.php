@@ -75,4 +75,34 @@
             </div>
         @endif
     </x-filament::section>
+
+    @php($mine = $this->getMyAssignments())
+
+    @if ($mine !== null)
+        <x-filament::section :heading="__('tipi-filament-translations::editor.assign.mine')" class="fi-tipi-tr-widget-assignments" data-my-assignments>
+            @if ($mine === [])
+                <p class="fi-tipi-tr-muted">{{ __('tipi-filament-translations::editor.assign.mine_empty') }}</p>
+            @else
+                <ul class="fi-tipi-tr-assignments">
+                    @foreach ($mine as $item)
+                        <li>
+                            @if ($item['url'] !== null)
+                                <x-filament::link :href="$item['url']">{{ $item['record'] }}</x-filament::link>
+                            @else
+                                <span>{{ $item['record'] }}</span>
+                            @endif
+
+                            <span class="fi-tipi-tr-muted">{{ $item['resource'] }} · {{ $item['locale'] }}</span>
+
+                            @if ($item['due'] !== null)
+                                <span @class(['fi-tipi-tr-muted' => ! $item['overdue'], 'fi-tipi-tr-overdue' => $item['overdue']])>
+                                    {{ $item['overdue'] ? __('tipi-filament-translations::editor.assign.overdue') : __('tipi-filament-translations::editor.assign.due', ['date' => $item['due']]) }}
+                                </span>
+                            @endif
+                        </li>
+                    @endforeach
+                </ul>
+            @endif
+        </x-filament::section>
+    @endif
 </x-filament-widgets::widget>

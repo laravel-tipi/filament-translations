@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.7.0
+
+### Added
+- **Review**: `TranslationEditor::requireReview()`. Every save (and import) is a draft until a reviewer approves the locale. **Submit for review**, **Approve** and **Request changes** are in a locale's menu, behind a new `reviewTranslation` ability (record, locale); without that ability defined, review is off.
+  - Approving publishes the locale's drafts at every position by the usual rules; drafts that may not be published yet stay drafts and are named.
+  - Reviewers see the published text under each changed text with a word-level diff, and a **Changes** segment filter.
+  - Statuses come from `Enums\ReviewStatus` set as Translations' `states.status_enum`, or the application's enum mapped with `reviewStatuses()`. Review is per locale, in every market.
+- **Assignment**:
+  - **Assign…** in a locale's menu, and `AssignTranslationsBulkAction`: assignees, due date, comment.
+  - Assignee initials on `TranslationsColumn`'s badges, the `TranslationAssignmentFilter` ("Assigned to me"), and **My assignments** in `TranslationProgressWidget`.
+  - New abilities and settings: `assignTranslation` (falls back to the edit permission) and `assignableUsers()`.
+  - Assignments end when the locale is approved, when replaced, or with **Mark done**.
+- **Review history** with comments, shown above the locale's texts.
+- **Database notifications** (when the panel has them) for assignments, submissions (`reviewers()`), approvals and requested changes.
+- **Events**: `TranslationSubmitted`, `TranslationApproved`, `TranslationChangesRequested`, `TranslationAssigned`.
+- **The package's first configuration file and tables**: `config/tipi/filament-translations.php` with `workflow.tables` (opt-in), which turns on `translation_assignments` and `translation_reviews`. They are declared with DB Schema, with `translatable_id` following Translations' `polymorphic.key_type`. Their models can be extended (`assignment_model`, `review_model`), and `user_model` sets the users' model.
+
+### Changed
+- `laravel-tipi/db-schema` is required, not only a development dependency. Translations already requires it, so applications have it.
+- Under review, the per-field **Publish when saving** and **Change status** are hidden: approving publishes, and review sets the status.
+
 ## 0.6.1
 
 ### Added

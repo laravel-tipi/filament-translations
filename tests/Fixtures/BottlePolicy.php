@@ -9,7 +9,8 @@ use Tipi\Translations\Filament\Tests\Fixtures\Models\Bottle;
 use Tipi\Translations\Filament\Tests\Fixtures\Models\User;
 
 /**
- * Only editors translate for Russia.
+ * Only editors translate for Russia; reviewers review; only reviewers
+ * assign.
  */
 final class BottlePolicy
 {
@@ -21,6 +22,16 @@ final class BottlePolicy
     public function update(User $user, Bottle $bottle): bool
     {
         return true;
+    }
+
+    public function reviewTranslation(User $user, Bottle $bottle, string $locale): bool
+    {
+        return $user->can_review;
+    }
+
+    public function assignTranslation(User $user, Bottle $bottle, string $locale): bool
+    {
+        return $user->can_review;
     }
 
     public function translate(User $user, Bottle $bottle, string $locale, ?Coordinate $position = null): bool

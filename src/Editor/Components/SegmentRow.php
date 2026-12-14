@@ -15,6 +15,7 @@ use Tipi\Translations\Filament\Content\Nodes\TextNode;
 use Tipi\Translations\Filament\Content\Segment;
 use Tipi\Translations\Filament\Content\SegmentText;
 use Tipi\Translations\Filament\Editor\RecordEditor;
+use Tipi\Translations\Filament\Support\WordDiff;
 
 /**
  * One segment: the reference text, and a textarea for the translation.
@@ -240,6 +241,25 @@ final class SegmentRow extends Component
         $text = data_get($this->getRootContainer()->getRawState(), RecordEditor::TRANSLATIONS.'.'.$this->locale->code.'.'.$this->segment->key());
 
         return $this->editor->glossaryWarnings($this->locale->code, $this->segment, is_string($text) ? $text : null);
+    }
+
+    /**
+     * Under review, the saved working text beside the published one when
+     * they differ (see RecordEditor::reviewChange()).
+     *
+     * @return array{published: string|null, working: string|null}|null
+     */
+    public function getReviewChange(): ?array
+    {
+        return $this->editor->reviewChange($this->locale->code, $this->segment);
+    }
+
+    /**
+     * The published text with the draft's changes marked.
+     */
+    public function reviewDiff(array $change): HtmlString
+    {
+        return WordDiff::html((string) $change['published'], (string) $change['working']);
     }
 
     /**

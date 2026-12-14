@@ -5,16 +5,20 @@ declare(strict_types=1);
 namespace Tipi\Translations\Filament\Editor\Components;
 
 use BackedEnum;
+use Carbon\CarbonImmutable;
 use Filament\Actions\Action;
 use Filament\Actions\ActionGroup;
 use Filament\Forms\Components\Radio;
 use Filament\Forms\Components\Select;
+use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Component;
 use Filament\Schemas\Components\Group;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
+use Filament\Support\Contracts\HasColor;
+use Filament\Support\Contracts\HasLabel;
 use Filament\Support\Icons\Heroicon;
 use Illuminate\Support\Str;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -24,6 +28,11 @@ use Tipi\Translations\Filament\Actions\TranslateAction;
 use Tipi\Translations\Filament\Editor\RecordEditor;
 use Tipi\Translations\Filament\Exchange\TranslationExchange;
 use Tipi\Translations\Filament\Support\LocaleProgress;
+use Tipi\Translations\Filament\Workflow\AssigneeFields;
+use Tipi\Translations\Filament\Workflow\Models\TranslationAssignment;
+use Tipi\Translations\Filament\Workflow\Models\TranslationReview;
+use Tipi\Translations\Filament\Workflow\ReviewStatuses;
+use Tipi\Translations\Filament\Workflow\TranslationWorkflow;
 use Tipi\Translations\Models\TranslationState;
 
 /**
@@ -117,6 +126,8 @@ final class LocalePanel extends Component
                 ->action(fn () => RecordEditor::notifySuggested($editor->suggest($panel->getRootContainer(), $code)));
         }
 
+        array_push($actions, ...$this->reviewActions(), ...$this->assignmentActions());
+
         if ($editor->supportsStates()) {
             $actions[] = Action::make('markCurrent')
                 ->label(__('tipi-filament-translations::editor.actions.mark_current'))
@@ -145,7 +156,8 @@ final class LocalePanel extends Component
                     $this->notify(__('tipi-filament-translations::editor.notifications.marked_outdated', ['locale' => $this->locale->name]));
                 });
 
-            if (($enum = TranslationState::statusEnum()) !== null) {
+            // Under review, review sets the status.
+            if (($enum = TranslationState::statusEnum()) !== null && ! $editor->requiresReview()) {
                 $actions[] = Action::make('setWorkflowStatus')
                     ->label(__('tipi-filament-translations::editor.actions.set_status'))
                     ->icon(Heroicon::OutlinedTag)
@@ -201,6 +213,179 @@ final class LocalePanel extends Component
      * Fill the fields from another locale, or another position: unsaved,
      * to review.
      */
+    /**
+     * Submit for review, approve, request changes.
+     *
+     * @return list<Action>
+     */
+    private function reviewActions(): array
+    {
+        $editor = $this->editor;
+        $code = $this->locale->code;
+        $panel = $this;
+
+        if (! $editor->requiresReview()) {
+            return [];
+        }
+
+        return [
+            Action::make('submitForReview')
+                ->label(__('tipi-filament-translations::editor.review.submit'))
+                ->icon(Heroicon::OutlinedPaperAirplane)
+                ->authorize(fn (): bool => $editor->canSubmitForReview($code))
+                ->modalHeading(fn (): string => __('tipi-filament-translations::editor.review.submit_heading', ['locale' => $this->locale->name]))
+                ->modalDescription(fn (): string => trim(($panel->getDraftPositionLabels() === null ? '' : __('tipi-filament-translations::editor.review.drafts_in', ['positions' => $panel->getDraftPositionLabels()]).' ').__('tipi-filament-translations::editor.review.submit_description')))
+                ->modalWidth('md')
+                ->schema([
+                    Textarea::make('comment')
+                        ->label(__('tipi-filament-translations::editor.review.comment'))
+                        ->rows(3),
+                ])
+                ->modalSubmitActionLabel(__('tipi-filament-translations::editor.review.submit'))
+                ->action(function (array $data, Action $action) use ($editor, $code, $panel): void {
+                    if ($editor->isChanged($panel->getRootContainer(), $code)) {
+                        $this->warnUnsaved();
+                        $action->halt();
+                    }
+
+                    $editor->submitForReview($code, $data['comment'] ?? null);
+                    $this->notify(__('tipi-filament-translations::editor.review.submitted', ['locale' => $this->locale->name]));
+                }),
+
+            Action::make('approveTranslation')
+                ->label(__('tipi-filament-translations::editor.review.approve'))
+                ->icon(Heroicon::OutlinedCheckBadge)
+                ->color('success')
+                ->authorize(fn (): bool => $editor->canApprove($code))
+                ->modalHeading(fn (): string => __('tipi-filament-translations::editor.review.approve_heading', ['locale' => $this->locale->name]))
+                ->modalDescription(fn (): string => $panel->getDraftPositionLabels() === null
+                    ? __('tipi-filament-translations::editor.review.approve_description')
+                    : __('tipi-filament-translations::editor.review.approve_description_positions', ['positions' => $panel->getDraftPositionLabels()]))
+                ->modalWidth('md')
+                ->schema([
+                    Textarea::make('comment')
+                        ->label(__('tipi-filament-translations::editor.review.comment'))
+                        ->rows(3),
+                ])
+                ->modalSubmitActionLabel(__('tipi-filament-translations::editor.review.approve'))
+                ->action(function (array $data, Action $action) use ($editor, $code, $panel): void {
+                    if ($editor->isChanged($panel->getRootContainer(), $code)) {
+                        $this->warnUnsaved();
+                        $action->halt();
+                    }
+
+                    try {
+                        $result = $editor->approve($code, $data['comment'] ?? null);
+                    } catch (TranslationLockException $exception) {
+                        TranslateAction::sendLockedNotification($exception);
+
+                        $action->halt();
+                    }
+
+                    $editor->reloadLocale($panel->getRootContainer(), $code);
+
+                    $notification = Notification::make()
+                        ->title(__('tipi-filament-translations::editor.review.approved', ['locale' => $this->locale->name]));
+
+                    $result['kept'] === []
+                        ? $notification->success()
+                        : $notification->warning()->body(__('tipi-filament-translations::editor.review.kept', ['fields' => implode(', ', $result['kept'])]));
+
+                    $notification->send();
+                }),
+
+            Action::make('requestChanges')
+                ->label(__('tipi-filament-translations::editor.review.request_changes'))
+                ->icon(Heroicon::OutlinedChatBubbleLeftEllipsis)
+                ->color('warning')
+                ->authorize(fn (): bool => $editor->canRequestChanges($code))
+                ->modalHeading(fn (): string => __('tipi-filament-translations::editor.review.request_changes_heading', ['locale' => $this->locale->name]))
+                ->modalWidth('md')
+                ->schema([
+                    Textarea::make('comment')
+                        ->label(__('tipi-filament-translations::editor.review.comment'))
+                        ->required()
+                        ->rows(4),
+                ])
+                ->modalSubmitActionLabel(__('tipi-filament-translations::editor.review.request_changes'))
+                ->action(function (array $data) use ($editor, $code): void {
+                    $editor->requestChanges($code, (string) $data['comment']);
+                    $this->notify(__('tipi-filament-translations::editor.review.changes_requested', ['locale' => $this->locale->name]));
+                }),
+        ];
+    }
+
+    /**
+     * Assign…, and Mark done for the current user's own assignment.
+     *
+     * @return list<Action>
+     */
+    private function assignmentActions(): array
+    {
+        $editor = $this->editor;
+        $code = $this->locale->code;
+        $panel = $this;
+
+        if (! $editor->supportsAssignments()) {
+            return [];
+        }
+
+        return [
+            Action::make('assignTranslation')
+                ->label(__('tipi-filament-translations::editor.assign.action'))
+                ->icon(Heroicon::OutlinedUserPlus)
+                ->authorize(fn (): bool => $editor->canAssign($code))
+                ->modalHeading(fn (): string => __('tipi-filament-translations::editor.assign.heading', ['locale' => $this->locale->name]))
+                ->modalWidth('md')
+                ->fillForm(function () use ($editor, $code): array {
+                    $assignments = TranslationWorkflow::assignments($editor->record, $code);
+                    $first = $assignments->first();
+
+                    return [
+                        'assignees' => $assignments->pluck('assignee_id')->all(),
+                        'due_at' => $first?->due_at?->toDateString(),
+                        'comment' => $first?->comment,
+                    ];
+                })
+                ->schema(fn (): array => AssigneeFields::make($editor->config, $editor->record, $code))
+                ->modalSubmitActionLabel(__('tipi-filament-translations::editor.assign.save'))
+                ->action(function (array $data) use ($editor, $code): void {
+                    TranslationWorkflow::assign(
+                        $editor,
+                        $code,
+                        array_values((array) ($data['assignees'] ?? [])),
+                        filled($data['due_at'] ?? null) ? CarbonImmutable::parse($data['due_at']) : null,
+                        $data['comment'] ?? null,
+                        sync: true,
+                    );
+
+                    $this->notify(__('tipi-filament-translations::editor.assign.saved', ['locale' => $this->locale->name]));
+                }),
+
+            Action::make('markAssignmentDone')
+                ->label(__('tipi-filament-translations::editor.assign.done'))
+                ->icon(Heroicon::OutlinedCheck)
+                ->visible(fn (): bool => $panel->isAssignedToMe())
+                ->action(function () use ($editor, $code): void {
+                    $user = TranslationWorkflow::currentUser();
+
+                    if ($user !== null) {
+                        TranslationWorkflow::unassign($editor->record, $code, $user->getKey());
+                    }
+
+                    $this->notify(__('tipi-filament-translations::editor.assign.marked_done', ['locale' => $this->locale->name]));
+                }),
+        ];
+    }
+
+    private function warnUnsaved(): void
+    {
+        Notification::make()
+            ->warning()
+            ->title(__('tipi-filament-translations::editor.review.save_first'))
+            ->send();
+    }
+
     private function copyAction(): Action
     {
         $editor = $this->editor;
@@ -368,9 +553,10 @@ final class LocalePanel extends Component
 
     /**
      * How many segments each filter shows: all, needs work, missing,
-     * outdated and errors.
+     * outdated and errors; glossary warnings and, under review, changes
+     * not published yet.
      *
-     * @return array{all: int, needs-work: int, missing: int, outdated: int, errors: int, glossary?: int}
+     * @return array{all: int, needs-work: int, missing: int, outdated: int, errors: int, glossary?: int, changes?: int}
      */
     public function getFilterCounts(): array
     {
@@ -387,6 +573,12 @@ final class LocalePanel extends Component
             $counts['glossary'] = 0;
         }
 
+        $review = $this->editor->requiresReview();
+
+        if ($review) {
+            $counts['changes'] = 0;
+        }
+
         foreach ($this->editor->segments($code) as $key => $segment) {
             $status = $this->editor->segmentStatus($code, $segment);
             $problems = isset($conflicts[$key]) || $errors->has($prefix.$key);
@@ -401,9 +593,109 @@ final class LocalePanel extends Component
                 $text = is_array($texts) && is_string($texts[$key] ?? null) ? $texts[$key] : null;
                 $counts['glossary'] += (int) ($this->editor->glossaryWarnings($code, $segment, $text) !== []);
             }
+
+            if ($review) {
+                $counts['changes'] += (int) ($this->editor->reviewChange($code, $segment) !== null);
+            }
         }
 
         return $counts;
+    }
+
+    /**
+     * The review bar: the status, its latest step and that step's
+     * comment, and where the drafts are. Null without review.
+     *
+     * @return array{status: string|null, color: string, role: string|null, latest: TranslationReview|null, comment: TranslationReview|null, drafts: string|null, history: list<TranslationReview>}|null
+     */
+    public function getReview(): ?array
+    {
+        $editor = $this->editor;
+        $code = $this->locale->code;
+
+        if (! $editor->requiresReview()) {
+            return null;
+        }
+
+        $status = $editor->record->getTranslationState($code)?->status;
+        $role = $editor->reviewRole($code);
+        $history = TranslationWorkflow::history($editor->record, $code);
+
+        return [
+            'status' => match (true) {
+                $status instanceof HasLabel => (string) $status->getLabel(),
+                $status instanceof BackedEnum => Str::headline((string) $status->value),
+                is_string($status) => Str::headline($status),
+                default => null,
+            },
+            'color' => $status instanceof HasColor ? (string) $status->getColor() : match ($role) {
+                ReviewStatuses::IN_REVIEW => 'info',
+                ReviewStatuses::CHANGES_REQUESTED => 'warning',
+                ReviewStatuses::APPROVED => 'success',
+                default => 'gray',
+            },
+            'role' => $role,
+            'latest' => $history->first(),
+            // The latest step's comment only: an older one may no longer apply.
+            'comment' => $history->first()?->comment === null ? null : $history->first(),
+            'drafts' => match (true) {
+                ! $editor->hasDrafts($code) => null,
+                $this->getDraftPositionLabels() === null => __('tipi-filament-translations::editor.review.drafts'),
+                default => __('tipi-filament-translations::editor.review.drafts_in', ['positions' => $this->getDraftPositionLabels()]),
+            },
+            'history' => $history->all(),
+        ];
+    }
+
+    /**
+     * Where the locale has drafts, for people; null when attributes vary
+     * by the locale alone.
+     */
+    public function getDraftPositionLabels(): ?string
+    {
+        $editor = $this->editor;
+        $positions = $editor->draftPositions($this->locale->code);
+
+        if ($editor->dimensions() === []) {
+            return null;
+        }
+
+        return implode(', ', array_map(fn (array $position): string => $editor->positionLabel($position), $positions));
+    }
+
+    /**
+     * The locale's assignees.
+     *
+     * @return list<array{id: string, name: string, initials: string, due: string|null, overdue: bool, comment: string|null}>
+     */
+    public function getAssignments(): array
+    {
+        if (! $this->editor->supportsAssignments()) {
+            return [];
+        }
+
+        return TranslationWorkflow::assignments($this->editor->record, $this->locale->code)
+            ->map(function (TranslationAssignment $assignment): array {
+                $name = TranslationWorkflow::userName($assignment->assignee);
+
+                return [
+                    'id' => $assignment->assignee_id,
+                    'name' => $name,
+                    'initials' => TranslationWorkflow::initials($name),
+                    'due' => $assignment->due_at?->isoFormat('ll'),
+                    'overdue' => $assignment->isOverdue(),
+                    'comment' => $assignment->comment,
+                ];
+            })
+            ->values()
+            ->all();
+    }
+
+    public function isAssignedToMe(): bool
+    {
+        $user = TranslationWorkflow::currentUser();
+
+        return $user !== null && in_array((string) $user->getKey(), array_column($this->getAssignments(), 'id'), true);
     }
 
     public function hasSegments(): bool

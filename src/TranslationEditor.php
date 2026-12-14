@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Tipi\Translations\Filament;
 
+use BackedEnum;
 use Closure;
 use Filament\Facades\Filament;
 use Filament\Resources\Resource;
+use Illuminate\Contracts\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use LogicException;
 use Tipi\Translations\Filament\Content\SegmentText;
@@ -16,6 +18,8 @@ use Tipi\Translations\Filament\Enums\EditorLayout;
 use Tipi\Translations\Filament\Enums\EditorPresentation;
 use Tipi\Translations\Filament\Enums\LocaleNavigation;
 use Tipi\Translations\Filament\MachineTranslation\CallbackProvider;
+use Tipi\Translations\Filament\Workflow\ReviewStatuses;
+use Tipi\Translations\Filament\Workflow\WorkflowConfig;
 
 /**
  * How a record's translations are edited: where the editor opens
@@ -86,6 +90,19 @@ final class TranslationEditor
     private ?TranslationProvider $machineTranslation = null;
 
     private Glossary|Closure|null $glossary = null;
+
+    private bool|Closure $review = false;
+
+    private ?ReviewStatuses $reviewStatuses = null;
+
+    private ?Closure $reviewers = null;
+
+    private ?Closure $assignableUsers = null;
+
+    /**
+     * @var list<string>
+     */
+    private array $assigneeSearchColumns = ['name', 'email'];
 
     /**
      * @var array<string, array<string, string>|Closure>
@@ -416,6 +433,115 @@ final class TranslationEditor
         }
 
         return $normalized;
+    }
+
+    /**
+     * Translations are published only when a reviewer approves them:
+     * every save is a draft, until someone with the "reviewTranslation"
+     * ability (record, locale) approves the locale, which publishes its
+     * drafts at every position. Without that ability defined, review is
+     * off.
+     *
+     * Needs translation states (HasTranslationStates) and a status enum
+     * ([tipi.translations.states.status_enum]): ReviewStatus, or the
+     * application's own, mapped with reviewStatuses().
+     *
+     * @param  bool|Closure(Model): bool  $condition
+     */
+    public function requireReview(bool|Closure $condition = true): self
+    {
+        $this->review = $condition;
+
+        return $this;
+    }
+
+    public function requiresReview(Model $record): bool
+    {
+        return $this->review instanceof Closure ? (bool) ($this->review)($record) : $this->review;
+    }
+
+    /**
+     * The cases of the application's status enum that review sets. Not
+     * needed with the package's ReviewStatus.
+     */
+    public function reviewStatuses(BackedEnum $inReview, BackedEnum $approved, ?BackedEnum $draft = null, ?BackedEnum $changesRequested = null): self
+    {
+        $this->reviewStatuses = new ReviewStatuses($draft, $inReview, $changesRequested, $approved);
+
+        return $this;
+    }
+
+    public function getReviewStatuses(): ReviewStatuses
+    {
+        return $this->reviewStatuses ?? ReviewStatuses::fromConfiguredEnum();
+    }
+
+    /**
+     * Who is notified when a locale is submitted for review.
+     *
+     *     $editor->reviewers(fn (Model $record, string $locale): iterable => User::role('reviewer')->get());
+     *
+     * @param  Closure(Model, string): iterable<Model>  $users
+     */
+    public function reviewers(?Closure $users): self
+    {
+        $this->reviewers = $users;
+
+        return $this;
+    }
+
+    /**
+     * @return list<Model>
+     */
+    public function getReviewers(Model $record, string $locale): array
+    {
+        if ($this->reviewers === null) {
+            return [];
+        }
+
+        $users = ($this->reviewers)($record, $locale);
+
+        return array_values(array_filter(is_iterable($users) ? [...$users] : [], fn (mixed $user): bool => $user instanceof Model));
+    }
+
+    /**
+     * Who may be assigned a locale of a record (assignment needs the
+     * workflow tables): a query, or a list of users. By default every user
+     * of the configured user model, searched by name and email.
+     *
+     *     $editor->assignableUsers(fn (Model $record, string $locale): Builder => User::where('team', 'translators'));
+     *
+     * @param  Closure(Model, string|null): (Builder|iterable<Model>)|null  $users
+     * @param  list<string>  $searchColumns  searched when $users is a query
+     */
+    public function assignableUsers(?Closure $users, array $searchColumns = ['name', 'email']): self
+    {
+        $this->assignableUsers = $users;
+        $this->assigneeSearchColumns = $searchColumns;
+
+        return $this;
+    }
+
+    /**
+     * @return list<string>
+     */
+    public function getAssigneeSearchColumns(): array
+    {
+        return $this->assigneeSearchColumns;
+    }
+
+    /**
+     * The users who may be assigned, for a locale or (null) any.
+     *
+     * @return Builder|iterable<Model>
+     */
+    public function getAssignableUsers(Model $record, ?string $locale): Builder|iterable
+    {
+        if ($this->assignableUsers !== null) {
+            return ($this->assignableUsers)($record, $locale);
+        }
+
+        return WorkflowConfig::current()->userModel()::query();
     }
 
     /**

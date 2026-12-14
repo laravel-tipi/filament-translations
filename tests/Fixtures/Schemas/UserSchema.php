@@ -13,7 +13,8 @@ use Tipi\DbSchema\Schema;
 
 /**
  * Laravel's users table, with what the fixture policies read: the locales
- * a translator may translate (null: all) and whether they may edit.
+ * a translator may translate (null: all), whether they may edit and
+ * whether they review translations.
  */
 #[Table('users')]
 #[Timestamps]
@@ -43,4 +44,7 @@ final class UserSchema extends Schema
 
     #[Column(default: true)]
     public bool $can_edit;
+
+    #[Column(default: false)]
+    public bool $can_review;
 }

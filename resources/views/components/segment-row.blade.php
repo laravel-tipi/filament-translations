@@ -15,6 +15,7 @@
     $problems = $hasProblems();
     $lengthHint = $getLengthHint();
     $glossary = $getGlossaryWarnings();
+    $reviewChange = $getReviewChange();
 @endphp
 
 <div
@@ -32,6 +33,7 @@
     data-needs-work="{{ $problems || \Tipi\Translations\Filament\Editor\RecordEditor::needsWork($status) ? '1' : '0' }}"
     data-errors="{{ $problems ? '1' : '0' }}"
     data-glossary="{{ $glossary !== [] ? '1' : '0' }}"
+    data-changed="{{ $reviewChange !== null ? '1' : '0' }}"
 >
     <div class="fi-tipi-tr-cell fi-tipi-tr-cell-reference" lang="{{ $reference->code }}" dir="{{ $reference->textDirection->value }}">
         @if ($showLabel)
@@ -87,6 +89,17 @@
                     </x-filament::link>
                 @else
                     <p>{{ __('tipi-filament-translations::editor.row.conflict_source') }}</p>
+                @endif
+            </div>
+        @endif
+
+        @if ($reviewChange !== null)
+            <div class="fi-tipi-tr-review-change" data-review-change>
+                @if ($reviewChange['published'] === null)
+                    <p class="fi-tipi-tr-muted">{{ __('tipi-filament-translations::editor.review.unpublished') }}</p>
+                @else
+                    <p class="fi-tipi-tr-muted">{{ __('tipi-filament-translations::editor.review.published') }}</p>
+                    <div class="fi-tipi-tr-diff" lang="{{ $locale->code }}" dir="{{ $locale->textDirection->value }}">{{ $reviewDiff($reviewChange) }}</div>
                 @endif
             </div>
         @endif

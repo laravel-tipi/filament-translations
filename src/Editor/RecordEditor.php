@@ -35,6 +35,7 @@ use Tipi\Support\Locale;
 use Tipi\Translations\Attributes\Translatable;
 use Tipi\Translations\Concerns\HasTranslationStates;
 use Tipi\Translations\Contracts\TranslatableModel;
+use Tipi\Translations\Exceptions\TranslationLockException;
 use Tipi\Translations\Filament\Content\Alignment;
 use Tipi\Translations\Filament\Content\ContentSchema;
 use Tipi\Translations\Filament\Content\InvalidTranslation;
@@ -50,6 +51,10 @@ use Tipi\Translations\Filament\Support\Introspection;
 use Tipi\Translations\Filament\Support\LocaleProgress;
 use Tipi\Translations\Filament\Support\TranslationProgress;
 use Tipi\Translations\Filament\TranslationEditor;
+use Tipi\Translations\Filament\Workflow\Models\TranslationReview;
+use Tipi\Translations\Filament\Workflow\ReviewStatuses;
+use Tipi\Translations\Filament\Workflow\TranslationWorkflow;
+use Tipi\Translations\Filament\Workflow\WorkflowConfig;
 
 /**
  * The translation editor of one record: the engine behind every
@@ -188,6 +193,8 @@ final class RecordEditor
     private array $glossaryTerms = [];
 
     private bool $authorizesPosition = true;
+
+    private ?bool $reviewing = null;
 
     /**
      * @param  array<string, string>  $requestedPosition  dimension => value, checked (see position())
@@ -1412,7 +1419,7 @@ final class RecordEditor
 
             $changes = $this->changes($state, $locale);
 
-            if ($this->publishRequests($state, $locale) !== []) {
+            if ($this->publishRequests($state, $locale) !== [] && ! $this->requiresReview()) {
                 $publish[$locale] = $this->publishRequests($state, $locale);
             }
 
@@ -1462,6 +1469,7 @@ final class RecordEditor
         }
 
         $this->flush();
+        $this->markDrafted($changed);
 
         foreach (array_keys($pending + $publish) as $locale) {
             $locale = (string) $locale;
@@ -1609,6 +1617,8 @@ final class RecordEditor
                 if (! $this->supportsStates()) {
                     // Only single texts here: translated or not.
                     $this->record->setTranslation($attribute, $locale, $value);
+                } elseif ($this->requiresReview()) {
+                    $this->writeForReview($locale, $attribute, $value, $byPath, $this->sourcesAfter($locale, $attribute, $attributeSegments, $byPath, $pending[$locale] ?? [], $reviewed[$locale] ?? []));
                 } else {
                     $sources = $this->sourcesAfter($locale, $attribute, $attributeSegments, $byPath, $pending[$locale] ?? [], $reviewed[$locale] ?? []);
                     $publication = $content->publishesPartially($attribute)
@@ -1678,6 +1688,35 @@ final class RecordEditor
         } else {
             $this->record->setTranslationDraft($attribute, $locale, $value, $sources);
         }
+    }
+
+    /**
+     * Under review, a save is a draft: what readers see changes only when
+     * a reviewer approves it. Clearing discards the draft (the published
+     * translation stays: deleting it is its own action), and a draft that
+     * has the published texts is forgotten, with their sources recorded
+     * for the published translation.
+     *
+     * @param  array<string, string>  $texts  the working copy by path
+     * @param  array<string, string>|null  $sources
+     */
+    private function writeForReview(string $locale, string $attribute, mixed $value, array $texts, ?array $sources): void
+    {
+        $content = $this->content();
+
+        if ($value === null) {
+            $this->record->forgetTranslationDraft($attribute, $locale);
+
+            return;
+        }
+
+        if ($content->published($locale, $attribute) !== null && RecordContent::sameTexts($texts, $content->alignment($locale, $attribute, published: true)->texts)) {
+            $this->record->forgetTranslationDraft($attribute, $locale)->setTranslationSource($attribute, $locale, $sources);
+
+            return;
+        }
+
+        $this->record->setTranslationDraft($attribute, $locale, $value, $sources);
     }
 
     /**
@@ -2077,6 +2116,7 @@ final class RecordEditor
         $loaded = [$locale => $this->entry($locale)];
         $changed = $this->within(fn (): array => $this->record->lockTranslationsForUpdate(fn (): array => $this->write($pending, $loaded, [])));
         $this->flush();
+        $this->markDrafted($changed);
 
         return $changed !== [];
     }
@@ -2210,6 +2250,324 @@ final class RecordEditor
         $this->authorizeTranslate($locale);
         $this->record->setTranslationStatus($locale, $status);
         $this->flush();
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Review
+    |--------------------------------------------------------------------------
+    |
+    | With TranslationEditor::requireReview(), saves are drafts and a
+    | reviewer publishes them. The status is the locale's, at every
+    | position: approving publishes the drafts of every position.
+    |
+    |     public function reviewTranslation(User $user, Wine $wine, string $locale): bool
+    |
+    | Without that ability defined, review is off.
+    |
+    */
+
+    /**
+     * Whether saves of this record wait for a reviewer.
+     */
+    public function requiresReview(): bool
+    {
+        if ($this->reviewing !== null) {
+            return $this->reviewing;
+        }
+
+        if (! $this->config->requiresReview($this->record)) {
+            return $this->reviewing = false;
+        }
+
+        if (! $this->supportsStates()) {
+            throw new LogicException(sprintf('Review needs translation states: use %s on [%s].', HasTranslationStates::class, $this->record::class));
+        }
+
+        // Fails early when the statuses can't be told.
+        $this->config->getReviewStatuses();
+
+        return $this->reviewing = $this->defines('reviewTranslation');
+    }
+
+    public function canReview(string $locale): bool
+    {
+        return $this->requiresReview()
+            && $this->offeredLocales()->has($locale)
+            && $locale !== $this->sourceLocale()->code
+            && $this->allows('reviewTranslation', $locale, []) === true;
+    }
+
+    /**
+     * Where the locale's review stands (see ReviewStatuses::roleOf()).
+     */
+    public function reviewRole(string $locale): ?string
+    {
+        return $this->requiresReview() ? $this->config->getReviewStatuses()->roleOf($this->record->getTranslationState($locale)?->status) : null;
+    }
+
+    /**
+     * The positions where the locale has drafts, by their key ("" for the
+     * default position), in the order of the dimensions' values.
+     *
+     * @return array<string, array<string, string>>
+     */
+    public function draftPositions(string $locale): array
+    {
+        if (! $this->supportsStates()) {
+            return [];
+        }
+
+        $drafts = $this->record->getTranslationState($locale)?->drafts;
+        $default = $this->defaultPosition();
+        $positions = [];
+
+        foreach (is_array($drafts) ? $drafts : [] as $key => $entry) {
+            [$attribute, $at] = array_pad(explode('@', (string) $key, 2), 2, null);
+
+            if (! is_array($entry) || ($entry['value'] ?? null) === null || ! in_array($attribute, $this->attributes(), true)) {
+                continue;
+            }
+
+            $position = $default;
+
+            if ($at !== null && $at !== '') {
+                try {
+                    $position = array_replace($default, array_intersect_key(Coordinate::fromKey($at)->values(), $default));
+                } catch (Throwable) {
+                    continue;
+                }
+            }
+
+            $positions[$position === $default ? '' : Dimensions::coordinate($position)->key()] = $position;
+        }
+
+        uksort($positions, fn (string $a, string $b): int => $a === '' ? -1 : ($b === '' ? 1 : strcmp($a, $b)));
+
+        return $positions;
+    }
+
+    public function hasDrafts(string $locale): bool
+    {
+        return $this->draftPositions($locale) !== [];
+    }
+
+    public function canSubmitForReview(string $locale): bool
+    {
+        return $this->requiresReview()
+            && $this->canTranslate($locale)
+            && $this->reviewRole($locale) !== ReviewStatuses::IN_REVIEW
+            && $this->hasDrafts($locale);
+    }
+
+    /**
+     * Ask for a review of the locale's drafts.
+     *
+     * @throws AuthorizationException
+     */
+    public function submitForReview(string $locale, ?string $comment = null): void
+    {
+        if (! $this->canSubmitForReview($locale)) {
+            throw new AuthorizationException;
+        }
+
+        $this->record->setTranslationStatus($locale, $this->config->getReviewStatuses()->inReview);
+        $this->flush();
+
+        TranslationWorkflow::reviewed($this, $locale, TranslationReview::SUBMITTED, $comment);
+    }
+
+    public function canApprove(string $locale): bool
+    {
+        return $this->canReview($locale) && $this->hasDrafts($locale);
+    }
+
+    /**
+     * Approve the locale: publish its drafts at every position, by the
+     * usual rules (RecordContent::publishable(), partial publishing). A
+     * draft that may not be published (incomplete, or outdated texts
+     * readers don't see already) stays a draft.
+     *
+     * @return array{published: list<string>, kept: list<string>} attributes, with their position away from the default one
+     *
+     * @throws AuthorizationException
+     * @throws TranslationLockException
+     */
+    public function approve(string $locale, ?string $comment = null): array
+    {
+        if (! $this->canApprove($locale)) {
+            throw new AuthorizationException;
+        }
+
+        $result = ['published' => [], 'kept' => []];
+
+        $this->record->getConnection()->transaction(function () use ($locale, &$result): void {
+            foreach ($this->draftPositions($locale) as $position) {
+                $editor = $position === $this->position() ? $this : (new self($this->config, $this->record, $position))->forReporting();
+                $outcome = $editor->within(fn (): array => $this->record->lockTranslationsForUpdate(fn (): array => $editor->publishDrafts($locale)));
+                $suffix = $position === $this->defaultPosition() ? '' : ' ('.$this->positionLabel($position).')';
+
+                foreach ($outcome as $attribute => $published) {
+                    $result[$published ? 'published' : 'kept'][] = $this->schema()->label($attribute).$suffix;
+                }
+            }
+
+            $this->record->setTranslationStatus($locale, $this->config->getReviewStatuses()->approved);
+        });
+
+        $this->flush();
+
+        TranslationWorkflow::reviewed($this, $locale, TranslationReview::APPROVED, $comment);
+
+        return $result;
+    }
+
+    /**
+     * Inside the lock, at the editor's position: publish the locale's
+     * drafts that may be. Away from the default position, only those of
+     * attributes that vary by it: the others are the same everywhere.
+     *
+     * @return array<string, bool> attribute => published (false: kept as a draft)
+     *
+     * @throws InvalidTranslation
+     */
+    private function publishDrafts(string $locale): array
+    {
+        $this->flush();
+        $content = $this->content();
+        $outcome = [];
+
+        foreach ($this->attributes() as $attribute) {
+            if ($content->draft($locale, $attribute) === null || (! $this->isDefaultPosition() && ! $this->variesByPosition($attribute))) {
+                continue;
+            }
+
+            $texts = $content->alignment($locale, $attribute)->texts;
+            $sources = $content->sources($locale, $attribute);
+            $value = $content->draft($locale, $attribute);
+            $publication = $content->publishesPartially($attribute) ? $content->partialPublication($locale, $attribute, $texts, $sources) : null;
+
+            if ($publication !== null) {
+                $this->writePartially($locale, $attribute, $value, $texts, $sources ?: null, $publication);
+                $outcome[$attribute] = ! $this->record->hasTranslationDraft($attribute, $locale);
+            } elseif ($content->publishable($locale, $attribute, $texts, $sources)) {
+                $this->record->setTranslation($attribute, $locale, $this->schema()->node($attribute)->rebuild('', $content->sourceValue($attribute), $texts))
+                    ->setTranslationSource($attribute, $locale, $sources ?: null)
+                    ->forgetTranslationDraft($attribute, $locale);
+                $outcome[$attribute] = true;
+            } else {
+                $outcome[$attribute] = false;
+            }
+        }
+
+        return $outcome;
+    }
+
+    public function canRequestChanges(string $locale): bool
+    {
+        return $this->canReview($locale) && $this->reviewRole($locale) === ReviewStatuses::IN_REVIEW;
+    }
+
+    /**
+     * @throws AuthorizationException
+     */
+    public function requestChanges(string $locale, string $comment): void
+    {
+        if (! $this->canRequestChanges($locale)) {
+            throw new AuthorizationException;
+        }
+
+        $this->record->setTranslationStatus($locale, $this->config->getReviewStatuses()->afterChangesRequested());
+        $this->flush();
+
+        TranslationWorkflow::reviewed($this, $locale, TranslationReview::CHANGES_REQUESTED, $comment);
+    }
+
+    /**
+     * After a save under review that changed locales: an approved locale
+     * (or one with no status) with drafts again is a draft. In review and
+     * changes requested stay: the reviewer sees the new drafts.
+     *
+     * @param  list<string>  $locales
+     */
+    private function markDrafted(array $locales): void
+    {
+        if ($locales === [] || ! $this->requiresReview()) {
+            return;
+        }
+
+        $statuses = $this->config->getReviewStatuses();
+
+        foreach ($locales as $locale) {
+            $status = $this->record->getTranslationState($locale)?->status;
+
+            if (($status === null || $statuses->roleOf($status) === ReviewStatuses::APPROVED) && $this->hasDrafts($locale) && $statuses->draft !== $status) {
+                $this->record->setTranslationStatus($locale, $statuses->draft);
+            }
+        }
+
+        $this->flush();
+    }
+
+    /**
+     * Under review, a segment's saved working text beside its published
+     * text, what readers see until it is approved. Null without a draft of
+     * the attribute, or when the draft has the same text.
+     *
+     * @return array{published: string|null, working: string|null}|null
+     */
+    public function reviewChange(string $locale, Segment $segment): ?array
+    {
+        if (! $this->requiresReview() || $this->content()->draft($locale, $segment->attribute) === null) {
+            return null;
+        }
+
+        $published = $this->content()->alignment($locale, $segment->attribute, published: true)->texts[$segment->path] ?? null;
+        $working = $this->alignment($locale, $segment->attribute)->texts[$segment->path] ?? null;
+
+        return self::loose($published) === self::loose($working) ? null : ['published' => $published, 'working' => $working];
+    }
+
+    /**
+     * Whether the application defines an ability (or the resource skips
+     * authorization).
+     */
+    private function defines(string $ability): bool
+    {
+        $resource = $this->config->getResource();
+
+        if ($resource !== null && $resource::shouldSkipAuthorization()) {
+            return true;
+        }
+
+        $policy = Gate::getPolicyFor($this->record);
+
+        return Gate::has($ability) || ($policy !== null && method_exists($policy, $ability));
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Assignment
+    |--------------------------------------------------------------------------
+    |
+    | Needs the workflow tables ([tipi.filament-translations.workflow]).
+    | Who may assign is the "assignTranslation" ability (record, locale),
+    | or without it the permission to edit the record.
+    |
+    */
+
+    public function supportsAssignments(): bool
+    {
+        return WorkflowConfig::current()->tables;
+    }
+
+    public function canAssign(string $locale): bool
+    {
+        if (! $this->supportsAssignments() || ! $this->offeredLocales()->has($locale) || $locale === $this->sourceLocale()->code) {
+            return false;
+        }
+
+        return $this->allows('assignTranslation', $locale, []) ?? $this->canUpdateRecord();
     }
 
     /*

@@ -9,7 +9,8 @@ use Tipi\Translations\Filament\Tests\Fixtures\Models\Wine;
 
 /**
  * Translators may be limited to their languages; German translations
- * can't be deleted.
+ * can't be deleted; reviewers review every language. Assigning falls
+ * back to "update" (no assignTranslation).
  */
 final class WinePolicy
 {
@@ -36,5 +37,10 @@ final class WinePolicy
     public function deleteTranslation(User $user, Wine $wine, string $locale): bool
     {
         return $locale !== 'de';
+    }
+
+    public function reviewTranslation(User $user, Wine $wine, string $locale): bool
+    {
+        return $user->can_review;
     }
 }

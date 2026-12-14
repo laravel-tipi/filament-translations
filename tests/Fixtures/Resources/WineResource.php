@@ -19,12 +19,14 @@ use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Tipi\Support\Locale;
+use Tipi\Translations\Filament\Actions\AssignTranslationsBulkAction;
 use Tipi\Translations\Filament\Actions\ExportTranslationsBulkAction;
 use Tipi\Translations\Filament\Actions\ImportTranslationsAction;
 use Tipi\Translations\Filament\Actions\TranslateAction;
 use Tipi\Translations\Filament\Forms\Components\ItemId;
 use Tipi\Translations\Filament\Resources\Concerns\Translatable;
 use Tipi\Translations\Filament\Tables\Columns\TranslationsColumn;
+use Tipi\Translations\Filament\Tables\Filters\TranslationAssignmentFilter;
 use Tipi\Translations\Filament\Tables\Filters\TranslationStatusFilter;
 use Tipi\Translations\Filament\Tests\Fixtures\EditorSettings;
 use Tipi\Translations\Filament\Tests\Fixtures\Models\Wine;
@@ -60,10 +62,10 @@ final class WineResource extends Resource
                 TextColumn::make('slug')->searchable()->sortable(),
                 TranslationsColumn::make(),
             ])
-            ->filters([TranslationStatusFilter::make()])
+            ->filters([TranslationStatusFilter::make(), TranslationAssignmentFilter::make()])
             ->recordActions([TranslateAction::make(), EditAction::make()])
             ->headerActions([ImportTranslationsAction::make()])
-            ->toolbarActions([ExportTranslationsBulkAction::make()]);
+            ->toolbarActions([ExportTranslationsBulkAction::make(), AssignTranslationsBulkAction::make()]);
     }
 
     public static function translationForm(Schema $schema, ?Locale $locale = null): Schema

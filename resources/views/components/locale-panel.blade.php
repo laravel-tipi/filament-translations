@@ -9,6 +9,8 @@
     $source = $getSourceLocale();
     $navigation = Js::from($getNavigationStatePath());
     $code = Js::from($locale->code);
+    $review = $getReview();
+    $assignments = $getAssignments();
 @endphp
 
 <section
@@ -74,7 +76,7 @@
                 </x-filament::badge>
             @endif
 
-            @if ($progress->workflowStatus !== null)
+            @if ($progress->workflowStatus !== null && $review === null)
                 <x-filament::badge size="sm" color="info">
                     {{ $progress->workflowStatus instanceof \Filament\Support\Contracts\HasLabel ? $progress->workflowStatus->getLabel() : ($progress->workflowStatus instanceof \BackedEnum ? $progress->workflowStatus->value : $progress->workflowStatus) }}
                 </x-filament::badge>
@@ -96,6 +98,73 @@
         <p class="fi-tipi-tr-notice" role="status">
             {{ __('tipi-filament-translations::editor.panel.outdated_notice', ['date' => $progress->outdatedSince?->isoFormat('LL')]) }}
         </p>
+    @endif
+
+    @if ($review !== null)
+        <div class="fi-tipi-tr-review" role="status" data-review="{{ $review['role'] ?? 'none' }}">
+            <p class="fi-tipi-tr-review-line">
+                <x-filament::badge size="sm" :color="$review['color']">
+                    {{ $review['status'] ?? __('tipi-filament-translations::editor.review.no_status') }}
+                </x-filament::badge>
+
+                @if ($review['latest'] !== null)
+                    <span class="fi-tipi-tr-muted">
+                        {{ __('tipi-filament-translations::editor.review.events.'.$review['latest']->event, [
+                            'user' => \Tipi\Translations\Filament\Workflow\TranslationWorkflow::userName($review['latest']->user),
+                            'time' => $review['latest']->created_at->diffForHumans(),
+                        ]) }}
+                    </span>
+                @endif
+
+                @if ($review['drafts'] !== null)
+                    <span class="fi-tipi-tr-muted">{{ $review['drafts'] }}</span>
+                @else
+                    <span class="fi-tipi-tr-muted">{{ __('tipi-filament-translations::editor.review.pending') }}</span>
+                @endif
+            </p>
+
+            @if ($review['comment'] !== null)
+                <blockquote class="fi-tipi-tr-review-comment">{{ $review['comment']->comment }}</blockquote>
+            @endif
+
+            @if (count($review['history']) > 1)
+                <details class="fi-tipi-tr-review-history">
+                    <summary>{{ __('tipi-filament-translations::editor.review.history') }}</summary>
+
+                    <ol>
+                        @foreach ($review['history'] as $step)
+                            <li>
+                                {{ __('tipi-filament-translations::editor.review.events.'.$step->event, [
+                                    'user' => \Tipi\Translations\Filament\Workflow\TranslationWorkflow::userName($step->user),
+                                    'time' => $step->created_at->diffForHumans(),
+                                ]) }}
+                                @if ($step->comment !== null)
+                                    <span class="fi-tipi-tr-muted">— {{ $step->comment }}</span>
+                                @endif
+                            </li>
+                        @endforeach
+                    </ol>
+                </details>
+            @endif
+        </div>
+    @endif
+
+    @if ($assignments !== [])
+        <div class="fi-tipi-tr-assignees" data-assignees>
+            <span class="fi-tipi-tr-muted">{{ __('tipi-filament-translations::editor.assign.assigned') }}</span>
+
+            @foreach ($assignments as $assignment)
+                <span data-assignee="{{ $assignment['id'] }}" title="{{ $assignment['comment'] }}">
+                    <span class="fi-tipi-tr-initials" aria-hidden="true">{{ $assignment['initials'] }}</span>
+                    {{ $assignment['name'] }}
+                    @if ($assignment['due'] !== null)
+                        <span @class(['fi-tipi-tr-muted' => ! $assignment['overdue'], 'fi-tipi-tr-overdue' => $assignment['overdue']])>
+                            · {{ $assignment['overdue'] ? __('tipi-filament-translations::editor.assign.overdue') : __('tipi-filament-translations::editor.assign.due', ['date' => $assignment['due']]) }}
+                        </span>
+                    @endif
+                </span>
+            @endforeach
+        </div>
     @endif
 
     @if ($hasSegments())

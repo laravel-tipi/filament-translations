@@ -473,6 +473,12 @@
     list-style: none;
 }
 
+.fi-tipi-tr-column-list > li {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.125rem;
+}
+
 .fi-tipi-tr-column-inactive {
     opacity: 0.7;
     border-style: dashed;
@@ -551,7 +557,9 @@
 .fi-tipi-tr-panel[data-filter="needs-work"] :is(.fi-tipi-tr-attribute, .fi-tipi-tr-shared):not(:has(.fi-tipi-tr-row[data-needs-work="1"])),
 .fi-tipi-tr-panel[data-filter="missing"] :is(.fi-tipi-tr-attribute, .fi-tipi-tr-shared):not(:has(.fi-tipi-tr-row:is([data-status="missing"], [data-errors="1"]))),
 .fi-tipi-tr-panel[data-filter="outdated"] :is(.fi-tipi-tr-attribute, .fi-tipi-tr-shared):not(:has(.fi-tipi-tr-row:is([data-status$="outdated"], [data-errors="1"]))),
-.fi-tipi-tr-panel[data-filter="errors"] :is(.fi-tipi-tr-attribute, .fi-tipi-tr-shared):not(:has(.fi-tipi-tr-row[data-errors="1"])) {
+.fi-tipi-tr-panel[data-filter="errors"] :is(.fi-tipi-tr-attribute, .fi-tipi-tr-shared):not(:has(.fi-tipi-tr-row[data-errors="1"])),
+.fi-tipi-tr-panel[data-filter="changes"] .fi-tipi-tr-row:not([data-changed="1"], [data-errors="1"]),
+.fi-tipi-tr-panel[data-filter="changes"] :is(.fi-tipi-tr-attribute, .fi-tipi-tr-shared):not(:has(.fi-tipi-tr-row:is([data-changed="1"], [data-errors="1"]))) {
     display: none;
 }
 
@@ -683,4 +691,140 @@
 .fi-tipi-tr-widget-outdated {
     display: inline-block;
     margin-inline-start: 0.5rem;
+}
+
+/* Review */
+
+.fi-tipi-tr-review {
+    display: grid;
+    gap: 0.375rem;
+    padding: 0.625rem 0.75rem;
+    font-size: 0.875rem;
+    border: 1px solid var(--gray-200);
+    border-radius: 0.5rem;
+}
+
+:where(.dark) .fi-tipi-tr-review {
+    border-color: color-mix(in oklab, var(--gray-50) 10%, transparent);
+}
+
+.fi-tipi-tr-review-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0;
+}
+
+.fi-tipi-tr-review-comment {
+    margin: 0;
+    padding-inline-start: 0.625rem;
+    white-space: pre-line;
+    border-inline-start: 2px solid var(--gray-300);
+}
+
+:where(.dark) .fi-tipi-tr-review-comment {
+    border-color: var(--gray-600);
+}
+
+.fi-tipi-tr-review-history {
+    font-size: 0.75rem;
+}
+
+.fi-tipi-tr-review-history summary {
+    cursor: pointer;
+}
+
+.fi-tipi-tr-review-history ol {
+    display: grid;
+    gap: 0.25rem;
+    margin: 0.375rem 0 0;
+    padding: 0;
+    list-style: none;
+}
+
+.fi-tipi-tr-review-change {
+    margin-block-start: 0.375rem;
+    font-size: 0.8125rem;
+}
+
+.fi-tipi-tr-review-change p {
+    margin: 0;
+}
+
+.fi-tipi-tr-diff del {
+    color: var(--danger-700);
+    background: color-mix(in oklab, var(--danger-500) 12%, transparent);
+    text-decoration: line-through;
+}
+
+.fi-tipi-tr-diff ins {
+    color: var(--success-700);
+    background: color-mix(in oklab, var(--success-500) 14%, transparent);
+    text-decoration: none;
+}
+
+:where(.dark) .fi-tipi-tr-diff del {
+    color: var(--danger-300);
+}
+
+:where(.dark) .fi-tipi-tr-diff ins {
+    color: var(--success-300);
+}
+
+/* Assignments */
+
+.fi-tipi-tr-assignees {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.375rem;
+    align-items: center;
+    font-size: 0.75rem;
+}
+
+.fi-tipi-tr-initials {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 1.25rem;
+    height: 1.25rem;
+    padding-inline: 0.25rem;
+    font-size: 0.625rem;
+    font-weight: 600;
+    color: var(--gray-700);
+    background: var(--gray-100);
+    border-radius: 9999px;
+}
+
+:where(.dark) .fi-tipi-tr-initials {
+    color: var(--gray-200);
+    background: color-mix(in oklab, var(--gray-50) 12%, transparent);
+}
+
+.fi-tipi-tr-overdue {
+    color: var(--danger-600);
+}
+
+:where(.dark) .fi-tipi-tr-overdue {
+    color: var(--danger-400);
+}
+
+.fi-tipi-tr-assignments {
+    display: grid;
+    gap: 0.25rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    font-size: 0.875rem;
+}
+
+.fi-tipi-tr-assignments li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    align-items: baseline;
+}
+
+.fi-tipi-tr-widget-assignments {
+    margin-block-start: 1.5rem;
 }

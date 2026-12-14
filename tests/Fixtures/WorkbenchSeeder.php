@@ -29,7 +29,9 @@ final class WorkbenchSeeder extends Seeder
         $create->execute(new CreateLocaleData(code: 'it', name: 'Italian', nativeName: 'Italiano', countryCode: 'IT', active: true));
         $create->execute(new CreateLocaleData(code: 'ru', name: 'Russian', nativeName: 'Русский', countryCode: 'RU', active: true));
 
-        $user = User::query()->create(['name' => 'Editor', 'email' => 'editor@example.com', 'password' => 'password']);
+        // The editor also reviews; the translator only translates.
+        $user = User::query()->create(['name' => 'Editor', 'email' => 'editor@example.com', 'password' => 'password', 'can_review' => true]);
+        User::query()->create(['name' => 'Ana Translator', 'email' => 'translator@example.com', 'password' => 'password']);
 
         $wine = Wine::query()->create(['slug' => 'saperavi']);
         $wine->setTranslations('en', [

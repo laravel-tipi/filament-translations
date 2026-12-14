@@ -196,7 +196,11 @@ final class AttributeGroup extends Component
 
         return [
             'status' => $status,
-            'message' => $content->isPartiallyPublishable($locale, $this->attribute) ? 'draft_partial_'.$status : 'draft_'.$status,
+            'message' => match (true) {
+                $this->editor->requiresReview() => 'draft_review',
+                $content->isPartiallyPublishable($locale, $this->attribute) => 'draft_partial_'.$status,
+                default => 'draft_'.$status,
+            },
             'readers' => $this->getReadersSee(),
             'blocking' => count($content->blocking($locale, $this->attribute, $texts, $content->sources($locale, $this->attribute))),
         ];
@@ -224,6 +228,14 @@ final class AttributeGroup extends Component
         return $fallback === null
             ? __('tipi-filament-translations::editor.attribute.readers_nothing')
             : __('tipi-filament-translations::editor.attribute.readers_fallback', ['locale' => $fallback->name]);
+    }
+
+    /**
+     * Under review, drafts are published by approving the locale.
+     */
+    public function isUnderReview(): bool
+    {
+        return $this->editor->requiresReview();
     }
 
     public function isPublishRequested(): bool
