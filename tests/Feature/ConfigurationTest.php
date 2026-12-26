@@ -97,7 +97,7 @@ it('uses the slide-over and modal widths natively', function (): void {
 
     expect($action->isModalSlideOver())->toBeTrue()
         ->and($action->getModalWidth()->value)->toBe('4xl')
-        ->and($action->isModalClosedByClickingAway())->toBeFalse();
+        ->and($action->isModalClosedByClickingAway())->toBeTrue();
 });
 
 it('runs editors with each panel’s defaults', function (): void {

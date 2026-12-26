@@ -90,3 +90,22 @@ it('saves and goes to the next in a modal', function (): void {
 
     expect($wine->fresh()->getTranslation('name', 'ka'))->toBe('საფერავი');
 });
+
+it('keeps the active panel in place when switching locales', function (): void {
+    configureEditor(fn (TranslationEditor $e) => $e->page()->comparison());
+    $wine = makeRecord(Wine::class, ['en' => ['name' => 'Saperavi']]);
+
+    $top = 'document.querySelector(".fi-tipi-tr-panel:not([hidden])").getBoundingClientRect().top + window.scrollY';
+    $page = visit('/admin/wines/'.$wine->getKey().'/translations?locale=ka');
+    $first = $page->script($top);
+
+    foreach (['de', 'ar', 'ka'] as $locale) {
+        $page->click('[wire\\:key="tipi-translation-tab-'.$locale.'"]')
+            ->wait(1)
+            ->assertQueryStringHas('locale', $locale);
+
+        expect($page->script($top))->toBe($first);
+    }
+
+    $page->assertNoJavaScriptErrors();
+});

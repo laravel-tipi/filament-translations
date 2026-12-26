@@ -217,6 +217,16 @@
     display: none !important;
 }
 
+/*
+ * Filament keeps the wrapper of every visible component in the schema's
+ * grid. Inactive panels hide only themselves, so their empty wrappers would
+ * still take a grid gap each, pushing the active panel down by one gap for
+ * every locale before it.
+ */
+.fi-sc > :has(> .fi-sc-component > .fi-tipi-tr-panel[hidden]) {
+    display: none;
+}
+
 .fi-tipi-tr-panel-header {
     display: grid;
     gap: 0.75rem;

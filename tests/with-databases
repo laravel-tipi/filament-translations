@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Runs a command with the database servers of compose.yaml, then removes their
+# containers and data, also after a failure or Ctrl-C:
+#
+#   tests/with-databases composer test:mysql
+#
+# Servers that were already running are used and left running.
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+
+if [ $# -eq 0 ]; then
+    echo "Usage: tests/with-databases <command> [arguments]" >&2
+    exit 2
+fi
+
+if [ -z "$(docker compose ps --quiet)" ]; then
+    # Cleaning up must not be cut short by a second Ctrl-C.
+    trap 'trap "" INT TERM; docker compose down' EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    docker compose up --detach --wait
+fi
+
+"$@"

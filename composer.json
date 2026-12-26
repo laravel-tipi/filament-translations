@@ -88,6 +88,10 @@
             "pest --exclude-testsuite=Browser --fail-on-skipped --fail-on-empty-test-suite"
         ],
         "test:all": [
+            "Composer\\Config::disableProcessTimeout",
+            "tests/with-databases composer test:engines"
+        ],
+        "test:engines": [
             "@test",
             "@test:sqlite337",
             "@test:mysql",

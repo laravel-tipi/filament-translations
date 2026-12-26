@@ -80,7 +80,6 @@ class TranslateAction extends Action
             ]))
             ->modalWidth(fn (TranslateAction $action): Width => $action->getEditorConfig()->isComparison() ? Width::SevenExtraLarge : Width::FourExtraLarge)
             ->slideOver(fn (TranslateAction $action): bool => $action->getEditorConfig()->getPresentation() === EditorPresentation::SlideOver)
-            ->closeModalByClickingAway(false)
             ->stickyModalHeader()
             ->stickyModalFooter()
             ->modalSubmitActionLabel(__('tipi-filament-translations::editor.action.save'))

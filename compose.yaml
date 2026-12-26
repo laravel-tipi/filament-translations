@@ -1,5 +1,5 @@
-# Database servers for the test suite: `docker compose up -d --wait`, then
-# `composer test:all`. Each server has the "tipi_filament_translations"
+# Database servers for the test suite: `composer test:all` starts them and
+# removes them afterwards (tests/with-databases). Each server has the "tipi_filament_translations"
 # database and the "tipi_filament_translations_secondary" database of the
 # "secondary" connection. Data lives in memory and is gone on `down`.
 #

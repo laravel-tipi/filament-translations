@@ -364,7 +364,7 @@ public static function getPages(): array
 
 ### The modal
 
-The modal is Filament's own action modal: 7xl wide for the comparison layout and 4xl for the locale-focused one, with a sticky header and footer. Clicking outside doesn't close it, so work isn't lost by accident. Customize it like any action:
+The modal is Filament's own action modal: 7xl wide for the comparison layout and 4xl for the locale-focused one, with a sticky header and footer. Like other Filament modals, clicking outside closes it (unless the panel turns that off with `Filament\Support\View\Components\ModalComponent::closedByClickingAway(false)`). Customize it like any action:
 
 ```php
 TranslateAction::make()->modalWidth(Width::Full)->slideOver();
@@ -839,10 +839,9 @@ Everything marked `@internal` is not: the editor engine (`Editor\*`), the conten
 ```bash
 composer check                                       # Pint + unit and feature tests on in-memory SQLite
 
-docker compose up -d --wait
 composer check:all                                   # also SQLite 3.37, MySQL 8.4, PostgreSQL 15 and 18, and the browser tests
-composer test:mysql                                  # one engine: test:sqlite337, test:mysql, test:pgsql, test:pgsql18
-docker compose down
+tests/with-databases composer test:mysql             # one engine: test:sqlite337, test:mysql, test:pgsql, test:pgsql18
+                                                     # (both remove the database servers and their data afterwards)
 
 npm install && npx playwright install chromium       # once, for browser tests
 composer test:browser                                # browser tests (Playwright; CI runs them in their own job)
